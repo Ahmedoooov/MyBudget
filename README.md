@@ -8,6 +8,8 @@ rows in the Transactions tab through a small Apps Script web app bound to the sh
   then refreshes in the background.
 - Balances, income and "Left to spend" stay hidden until you tap the eye.
 - Log with the + button: type or say "45 coffee cash", check the form, tap Save.
+- Optional Gemini: say or type a sentence in any wording ("hier 120 dh chez Marjane en espèces"),
+  Gemini fills the form, you check it and tap Save.
 - Mark paid on planned payments.
 - No budget data, sheet link or key is stored in this repository.
   The web app URL and access key are typed once into the app and stay on the phone.
@@ -29,7 +31,9 @@ The script runs only when the app calls it. It sets no triggers and runs nothing
 To change the key, run `setup` again and paste the new key into the app.
 
 ### 2. Put the app online (GitHub Pages)
-1. In this repository, **Settings > Pages**, Source **Deploy from a branch**,
+1. In this repository, **Settings > General**, at the bottom **Change visibility > Make public**
+   (free Pages needs a public repository; it holds no budget data or keys).
+2. **Settings > Pages**, Source **Deploy from a branch**,
    branch **main**, folder **/ (root)**, then **Save**.
 2. After a minute the app is at `https://<your-user>.github.io/MyBudget/`.
 
@@ -37,6 +41,19 @@ To change the key, run `setup` again and paste the new key into the app.
 1. Open the link in Chrome on Android.
 2. Menu (⋮) > **Add to Home screen** > **Install**.
 3. Open it from the home screen, paste the web app URL and the access key, tap **Connect**.
+
+### 4. Optional: log with Gemini
+1. Open [Google AI Studio](https://aistudio.google.com/apikey), sign in, and **Create API key**.
+   The free tier needs no card. Google says it may use free-tier requests to improve its products.
+2. In the Apps Script editor, **Project Settings > Script properties > Add script property**:
+   name `GEMINI_KEY`, value the key. **Save**.
+3. Reopen the app. A green star button appears next to the mic in the log form.
+   Type or say a sentence, tap the star (or Enter; after speaking it runs by itself),
+   check the form, tap Save.
+
+Only the sentence, today's date and your category names go to Gemini. It never writes to the sheet:
+you still tap Save. To use another model, add a script property `GEMINI_MODEL`
+(default `gemini-2.5-flash-lite`). A Google AI Pro subscription doesn't cover this: the key is separate.
 
 ### Updating the script later
 After editing `Code.gs`, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**,
@@ -58,4 +75,4 @@ It never writes formula cells.
 - `sw.js`, `manifest.webmanifest`, `icons/`: offline cache and home-screen install.
 - `vendor/d3.min.js`: D3 v7.9.0 (ISC licence, see `vendor/d3-LICENSE`).
 - `apps-script/`: the sheet script.
-- `docs/gemini.md`: optional instructions for logging through Gemini in Google Sheets.
+- `docs/gemini.md`: instructions for logging through Gemini inside Google Sheets on a computer.

@@ -7,6 +7,10 @@
  *
  * Setup: run setup() once from the editor, copy the access key it prints,
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).
+ *
+ * Optional Gemini logging: in Project Settings > Script properties, add GEMINI_KEY
+ * (a Gemini API key from Google AI Studio). Only the sentence you type or say, the date
+ * and your category names are sent to Gemini, never balances or other rows.
  */
 
 var TZ = 'Africa/Casablanca';
@@ -49,6 +53,9 @@ function doPost(e) {
   var body = {};
   try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (x) { return json_({ok: false, error: 'bad_request'}); }
   if (!checkToken_(body.token)) return json_({ok: false, error: 'bad_key'});
+  if (body.action === 'parse') {
+    try { return json_({ok: true, result: geminiParse_(body.text)}); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
+  }
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return json_({ok: false, error: 'busy'});
   try {
@@ -126,6 +133,7 @@ function readAll_() {
   var db = sheet_('Daily budgets');
   var lastDb = lastRowInA_(db);
   out.dayBudgets = lastDb >= 2 ? db.getRange(2, 1, lastDb - 1, 5).getDisplayValues() : [];
+  out.gemini = [[geminiKey_() ? 'on' : 'off']];
   out.readAt = new Date().toISOString();
   return out;
 }
@@ -266,4 +274,85 @@ function saveDailyBudget_() {
     db.getRange(last + 1, 1).setValue(isoToDate_(today)).setNumberFormat('dd/mm/yyyy');
     db.getRange(last + 1, 2).setValue(budget).setNumberFormat('#,##0.00');
   }
+}
+
+/* ---------- Gemini (optional): turns one sentence into a form to check. It never writes. ---------- */
+function geminiKey_() { return PropertiesService.getScriptProperties().getProperty('GEMINI_KEY') || ''; }
+
+function geminiParse_(text) {
+  var key = geminiKey_();
+  if (!key) throw new Error('gemini_off');
+  text = String(text || '').trim().slice(0, 500);
+  if (!text) throw new Error('Type or say what you spent first.');
+  var model = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || 'gemini-2.5-flash-lite';
+  var cats = sheet_('Categories').getRange('A2:B100').getDisplayValues().filter(function (r) { return r[0]; });
+  var subs = sheet_('Subcategories').getRange('A2:B200').getDisplayValues().filter(function (r) { return r[0] && r[1]; });
+  var today = todayISO_();
+  var catLines = cats.filter(function (r) { return r[1] !== 'Transfer'; }).map(function (r) {
+    var s = subs.filter(function (x) { return x[0] === r[0]; }).map(function (x) { return x[1]; });
+    return '- ' + r[0] + ' (' + r[1] + ')' + (s.length ? ': ' + s.join(', ') : '');
+  }).join('\n');
+  var instruction = [
+    'You turn one sentence about money into one budget transaction. The sentence may be in English, French or Moroccan Darija.',
+    'Today is ' + today + ' (' + Utilities.formatDate(new Date(), TZ, 'EEEE') + '). Currency is MAD (dirhams).',
+    'type: Expense, Income or Transfer. A cash withdrawal or ATM is a Transfer from Current account to Cash. Moving money to savings is a Transfer to Savings.',
+    'account: Current account, Savings or Cash. Card or bank means Current account. If nothing is said, use Current account.',
+    'toAccount: only for a Transfer.',
+    'category and subcategory: copy exactly from this list; leave subcategory empty if none fits. Use Transfer as category for a Transfer.',
+    catLines,
+    'date: YYYY-MM-DD. Yesterday, a weekday or a date in the sentence counts; otherwise today.',
+    'note: 1 to 4 words in the language of the sentence, without the amount or the account.',
+    'If no amount is given, set amount to 0.'
+  ].join('\n');
+  var schema = {
+    type: 'OBJECT',
+    properties: {
+      type: {type: 'STRING', enum: TYPES},
+      amount: {type: 'NUMBER'},
+      account: {type: 'STRING', enum: ACCOUNTS},
+      toAccount: {type: 'STRING', enum: ACCOUNTS},
+      category: {type: 'STRING'},
+      subcategory: {type: 'STRING'},
+      date: {type: 'STRING'},
+      note: {type: 'STRING'}
+    },
+    required: ['type', 'amount', 'account', 'category', 'date']
+  };
+  var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: {'x-goog-api-key': key},
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      systemInstruction: {parts: [{text: instruction}]},
+      contents: [{role: 'user', parts: [{text: text}]}],
+      generationConfig: {temperature: 0, responseMimeType: 'application/json', responseSchema: schema}
+    })
+  });
+  var code = res.getResponseCode();
+  if (code === 429) throw new Error('Gemini is busy or out of free requests for now. Fill the form by hand.');
+  if (code === 400 || code === 403) throw new Error('Gemini refused the request. Check the GEMINI_KEY in the script.');
+  if (code !== 200) throw new Error('Gemini didn\'t answer (' + code + '). Fill the form by hand.');
+  var j = JSON.parse(res.getContentText());
+  var part = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0];
+  if (!part || !part.text) throw new Error('Gemini didn\'t understand that. Fill the form by hand.');
+  var g = JSON.parse(part.text);
+  var out = {type: TYPES.indexOf(g.type) >= 0 ? g.type : 'Expense'};
+  var amt = Math.round(Number(g.amount) * 100) / 100;
+  if (amt > 0) out.amount = amt;
+  out.account = ACCOUNTS.indexOf(g.account) >= 0 ? g.account : 'Current account';
+  if (out.type === 'Transfer') {
+    out.category = 'Transfer';
+    out.toAccount = ACCOUNTS.indexOf(g.toAccount) >= 0 && g.toAccount !== out.account ? g.toAccount : (out.account === 'Current account' ? 'Savings' : 'Current account');
+  } else {
+    var want = out.type;
+    var cat = cats.filter(function (r) { return r[0] === g.category && r[1] === want; })[0];
+    if (cat) {
+      out.category = cat[0];
+      out.subcategory = out.type === 'Expense' && subs.some(function (x) { return x[0] === cat[0] && x[1] === g.subcategory; }) ? g.subcategory : '';
+    }
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(g.date || '')) && g.date <= today) out.date = g.date;
+  if (g.note) out.note = String(g.note).slice(0, 80);
+  return {tx: out, model: model};
 }

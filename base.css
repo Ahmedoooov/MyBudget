@@ -85,6 +85,9 @@ div.dash-skeleton:empty { min-height: 64px; border-radius: 12px; background: col
 .mb-mic { flex: none; width: 46px; border-radius: 12px; border: none; cursor: pointer; display: grid; place-items: center; color: #fff; background: #2F5596; }
 .mb-mic svg { width: 20px; height: 20px; }
 .mb-mic.is-live { background: var(--color-bad); }
+.mb-ai { background: #0D9488; }
+.mb-ai.is-busy { opacity: .6; animation: mb-pulse 1s ease-in-out infinite; }
+@keyframes mb-pulse { 50% { opacity: .3; } }
 .mb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .mb-grid .is-wide { grid-column: 1 / -1; }
 .mb-f { display: flex; flex-direction: column; gap: 4px; }

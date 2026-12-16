@@ -188,6 +188,7 @@
     S.mode = 'add'; S.id = null; S.armDelete = false; S.typedNote = false;
     $('log-title').textContent = 'Log a transaction';
     $('log-say').hidden = false;
+    aiSeq++;
     $('log-delete').hidden = true;
     $('log-form').reset();
     setType('Expense');
@@ -196,6 +197,7 @@
     setDate(isoDay(0));
     msg('');
     busy(false);
+    showAi();
     open();
     requestAnimationFrame(() => $('log-text').focus());
   };
@@ -287,8 +289,37 @@
       apply(parse(text));
     };
     rec.onerror = (ev) => { msg(ev.error === 'not-allowed' ? 'Allow the microphone for this app to use voice.' : 'Didn\'t catch that. Try again or type it.', true); };
-    rec.onend = () => { rec = null; $('log-mic').classList.remove('is-live'); if ($('log-msg').textContent === 'Listening…') msg(''); };
+    rec.onend = () => {
+      rec = null; $('log-mic').classList.remove('is-live');
+      if ($('log-msg').textContent === 'Listening…') msg('');
+      if (geminiOn() && $('log-text').value.trim() && !$('log-sheet').hidden) askGemini();
+    };
     try { rec.start(); } catch (e) { rec = null; $('log-mic').classList.remove('is-live'); }
+  };
+
+  /* ---------- Gemini (optional, set up in the sheet script) ---------- */
+  const geminiOn = () => { const r = MB.api.raw(); return !!(r && r.gemini && r.gemini[0] && r.gemini[0][0] === 'on'); };
+  const showAi = () => { $('log-ai').hidden = !geminiOn() || S.mode !== 'add'; };
+  let aiSeq = 0;
+  const askGemini = async () => {
+    const text = $('log-text').value.trim();
+    if (!text) { msg('Type or say what you spent first.', true); $('log-text').focus(); return; }
+    const seq = ++aiSeq;
+    $('log-ai').classList.add('is-busy');
+    msg('Asking Gemini…');
+    try {
+      const r = await MB.api.write('parse', {text});
+      if (seq !== aiSeq) return;
+      S.typedNote = false;
+      apply(r.tx || {});
+      msg(r.tx && r.tx.amount ? 'Check the details, then tap Save.' : 'Gemini found no amount. Add it, then tap Save.', !(r.tx && r.tx.amount));
+    } catch (e) {
+      if (seq !== aiSeq) return;
+      const m = String(e && e.message || '');
+      msg(m === 'gemini_off' ? 'Gemini isn\'t set up in the sheet script.' : /^Couldn't reach|offline/i.test(m) ? 'Couldn\'t reach Gemini. Fill the form by hand.' : m, true);
+    } finally {
+      if (seq === aiSeq) $('log-ai').classList.remove('is-busy');
+    }
   };
 
   /* ---------- Wiring ---------- */
@@ -297,7 +328,14 @@
   $('log-sheet').addEventListener('click', (ev) => { if (ev.target === $('log-sheet')) close(); });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('log-sheet').hidden) close(); });
   $('log-text').addEventListener('input', () => apply(parse($('log-text').value)));
-  $('log-text').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('log-amount').value ? save() : $('log-amount').focus(); } });
+  $('log-text').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    if (geminiOn() && $('log-text').value.trim()) askGemini();
+    else if ($('log-amount').value) save();
+    else $('log-amount').focus();
+  });
+  $('log-ai').addEventListener('click', askGemini);
   $('log-note').addEventListener('input', () => { S.typedNote = true; });
   $('log-mic').addEventListener('click', startMic);
   document.querySelectorAll('#log-type button').forEach((b) => b.addEventListener('click', () => setType(b.dataset.v)));
