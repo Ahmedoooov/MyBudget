@@ -38,6 +38,26 @@ function setup() {
   Logger.log('Your access key (paste it into the app once): ' + key);
 }
 
+/* Connect phone: run connectPhone() from the editor while the sheet is open.
+   It shows a QR code in the sheet; scanning it opens the app already connected.
+   The QR is drawn in your browser; the key is never sent anywhere. */
+var APP_PAGE = 'https://ahmedoooov.github.io/MyBudget/';
+function connectPhone() {
+  var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('TOKEN');
+  if (!key) { setup(); key = props.getProperty('TOKEN'); }
+  var url = props.getProperty('APP_URL') || ScriptApp.getService().getUrl();
+  if (!url || !/\/exec$/.test(url)) throw new Error('Add the web app address (ending in /exec) as Script property APP_URL first.');
+  var link = APP_PAGE + '#u=' + encodeURIComponent(url) + '&k=' + encodeURIComponent(key);
+  var html = '<div style="font-family:Arial,sans-serif;text-align:center">' +
+    '<p style="font-size:15px;margin:4px 0 12px">Point your phone camera at this code and open the link.</p>' +
+    '<div id="qr" style="display:inline-block;padding:10px;background:#fff"></div>' +
+    '<p style="font-size:13px;color:#555;margin-top:12px">Then in Chrome tap \u22EE and Add to Home screen.<br>Keep this code private: it opens your budget.</p></div>' +
+    '<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>' +
+    '<script>new QRCode(document.getElementById("qr"),{text:' + JSON.stringify(link) + ',width:260,height:260,correctLevel:QRCode.CorrectLevel.M});</script>';
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(340).setHeight(420), 'Connect your phone');
+}
+
 /* ---------- Entry points ---------- */
 function doGet(e) {
   var p = (e && e.parameter) || {};

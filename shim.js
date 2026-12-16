@@ -13,6 +13,20 @@
 
   var readJSON = function (k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
   var cfg = readJSON(CFG_KEY);
+  /* One-tap connect: the sheet's "Connect phone" QR opens this page with #u=<web app>&k=<key>.
+     The part after # never leaves the phone; it is saved here, then wiped from the address bar. */
+  (function () {
+    var h = location.hash.replace(/^#/, '');
+    if (h.indexOf('u=') < 0 || h.indexOf('k=') < 0) return;
+    var q = {};
+    h.split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
+    if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(q.u || '') && /^[a-f0-9]{24,80}$/i.test(q.k || '')) {
+      cfg = {url: q.u, key: q.k};
+      localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+      localStorage.removeItem(DATA_KEY);
+    }
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
+  })();
   var cached = readJSON(DATA_KEY);
   if (cached && cached.data) { raw = cached.data; savedAt = cached.savedAt || 0; }
 
