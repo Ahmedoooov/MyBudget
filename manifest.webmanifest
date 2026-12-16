@@ -1,0 +1,20 @@
+{
+  "name": "My Budget",
+  "short_name": "Budget",
+  "description": "Daily budget and spending, from your own Google Sheet.",
+  "start_url": "./",
+  "scope": "./",
+  "id": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3F4F7",
+  "theme_color": "#1F3864",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Log a transaction", "short_name": "Log", "url": "./#log", "icons": [{"src": "icons/icon-192.png", "sizes": "192x192"}]}
+  ]
+}

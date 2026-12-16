@@ -1,0 +1,340 @@
+/* Quick log (voice or text), edit and delete, and the sheet connection screen. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const ACCS = ['Current account', 'Cash', 'Savings'];
+  const tz = 'Africa/Casablanca';
+  const isoDay = (offset) => {
+    const d = new Date(Date.now() + (offset || 0) * 86400000);
+    try { return new Intl.DateTimeFormat('en-CA', {timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit'}).format(d); }
+    catch (e) { return d.toISOString().slice(0, 10); }
+  };
+  const money = (v) => (typeof v === 'number' ? d3.format(',.2f')(v) : '—');
+
+  /* ---------- Toast ---------- */
+  let toastTimer = 0;
+  const toast = (text, ms) => {
+    const t = $('toast');
+    t.textContent = text;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, ms || 4500);
+  };
+  const metric = (src, key, name) => {
+    const d = dash.data(src);
+    const r = d.status === 'ok' ? d.data.find((x) => x[key] === name) : null;
+    return r && typeof r.value === 'number' ? r.value : null;
+  };
+  /* After every log, edit or delete: what's left for today out of today's budget, then the cycle */
+  const confirmToast = (lead) => {
+    const left = metric('today', 'metric', 'Left for today');
+    const budget = metric('today', 'metric', "Today's budget");
+    const daily = metric('summary', 'metric', 'Daily allowance');
+    const parts = [lead + '.'];
+    if (left !== null && budget !== null) parts.push(`Left for today: ${money(left)} of ${money(budget)} MAD.`);
+    if (daily !== null) parts.push(`Daily allowance: ${money(daily)} MAD.`);
+    toast(parts.join(' '));
+  };
+
+  /* ---------- Lists from the sheet ---------- */
+  const catList = () => { const d = dash.data('catList'); return d.status === 'ok' ? d.data : []; };
+  const subList = () => { const d = dash.data('subList'); return d.status === 'ok' ? d.data : []; };
+
+  /* ---------- Parser: "45 coffee cash", "spent 120 on groceries yesterday", "withdrew 500" ---------- */
+  const SYN = [
+    ['coffee', 'Restaurants & cafés', 'Coffee'], ['café', 'Restaurants & cafés', 'Coffee'], ['cafe', 'Restaurants & cafés', 'Coffee'],
+    ['lunch', 'Restaurants & cafés', 'Work lunch'], ['dinner', 'Restaurants & cafés', 'Eating out'], ['restaurant', 'Restaurants & cafés', 'Eating out'],
+    ['eating out', 'Restaurants & cafés', 'Eating out'], ['delivery', 'Restaurants & cafés', 'Delivery'], ['glovo', 'Restaurants & cafés', 'Delivery'],
+    ['groceries', 'Groceries', 'Food'], ['grocery', 'Groceries', 'Food'], ['marjane', 'Groceries', 'Food'], ['carrefour', 'Groceries', 'Food'],
+    ['bim', 'Groceries', 'Food'], ['market', 'Groceries', 'Food'], ['cleaning', 'Groceries', 'Household & cleaning'],
+    ['fuel', 'Car', 'Fuel'], ['petrol', 'Car', 'Fuel'], ['gasoline', 'Car', 'Fuel'], ['diesel', 'Car', 'Fuel'], ['essence', 'Car', 'Fuel'],
+    ['toll', 'Car', 'Tolls'], ['tolls', 'Car', 'Tolls'], ['highway', 'Car', 'Tolls'], ['autoroute', 'Car', 'Tolls'], ['jawaz', 'Car', 'Tolls'],
+    ['parking', 'Car', 'Parking'], ['car wash', 'Car', 'Car wash'], ['mechanic', 'Car', 'Mechanic & repairs'], ['fine', 'Car', 'Fines'],
+    ['taxi', 'Transport', 'Taxi'], ['train', 'Transport', 'Train'], ['oncf', 'Transport', 'Train'], ['bus', 'Transport', 'Bus & tram'], ['tram', 'Transport', 'Bus & tram'],
+    ['pharmacy', 'Health', 'Pharmacy'], ['medicine', 'Health', 'Pharmacy'], ['doctor', 'Health', 'Doctor'], ['dentist', 'Health', 'Dental & optical'],
+    ['internet', 'Phone & internet', 'Internet'], ['top-up', 'Phone & internet', 'Mobile & top-ups'], ['top up', 'Phone & internet', 'Mobile & top-ups'],
+    ['recharge', 'Phone & internet', 'Mobile & top-ups'], ['phone credit', 'Phone & internet', 'Mobile & top-ups'],
+    ['electricity', 'Utilities', 'Electricity & water'], ['water bill', 'Utilities', 'Electricity & water'], ['butane', 'Utilities', 'Gas (butane)'],
+    ['rent', 'Rent & housing', 'Rent'], ['clothes', 'Shopping', 'Clothes & shoes'], ['shoes', 'Shopping', 'Clothes & shoes'],
+    ['haircut', 'Shopping', 'Personal care'], ['barber', 'Shopping', 'Personal care'], ['gym', 'Entertainment', 'Sport'], ['cinema', 'Entertainment', 'Outings'],
+    ['wife', 'Family', 'Wife'], ['parents', 'Family', 'Parents'], ['dad', 'Family', 'Parents'], ['mom', 'Family', 'Parents'],
+    ['mother', 'Family', 'Parents'], ['father', 'Family', 'Parents'], ['brother', 'Family', 'Siblings'], ['sister', 'Family', 'Siblings'],
+    ['gift', 'Gifts & charity', 'Gifts'], ['charity', 'Gifts & charity', 'Charity'], ['book', 'Education', 'Books'], ['course', 'Education', 'Courses & certifications'],
+    ['fee', 'Fees & loans', 'Bank & card fees'], ['hotel', 'Travel', 'Accommodation'], ['flight', 'Travel', 'Flights & long trips'],
+    ['subscription', 'Subscriptions', 'Apps & software'], ['netflix', 'Subscriptions', 'Streaming']
+  ];
+  const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const hasWord = (text, w) => new RegExp('(^|[^a-z])' + norm(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z]|$)').test(text);
+
+  const parse = (input) => {
+    const raw = String(input || '').trim();
+    const t = norm(raw);
+    const out = {};
+    const num = /(\d[\d\s]*(?:[.,]\d{1,2})?)/.exec(raw.replace(/(\d)\s+(\d{3})(?!\d)/g, '$1$2'));
+    if (num) out.amount = Number(num[1].replace(/\s/g, '').replace(',', '.'));
+    if (/\b(salary|income|received|got paid|bonus|refund|reimburs)/.test(t)) out.type = 'Income';
+    if (/\b(transfer|withdr[ae]w|withdrawal|atm|moved?|put)\b/.test(t) || /\bto savings\b/.test(t)) out.type = 'Transfer';
+    if (!out.type) out.type = 'Expense';
+    if (hasWord(t, 'yesterday')) out.date = isoDay(-1);
+
+    const accIn = (w) => (w === 'cash' ? 'Cash' : w === 'savings' ? 'Savings' : 'Current account');
+    if (out.type === 'Transfer') {
+      const from = /from (?:my )?(cash|savings|current|card|bank)/.exec(t);
+      const to = /(?:to|into) (?:my )?(cash|savings|current|card|bank)/.exec(t);
+      if (/withdr|atm/.test(t)) { out.account = 'Current account'; out.toAccount = 'Cash'; }
+      if (from) out.account = accIn(from[1]);
+      if (to) out.toAccount = accIn(to[1]);
+      if (!out.account) out.account = out.toAccount === 'Current account' ? 'Savings' : 'Current account';
+      if (!out.toAccount) out.toAccount = out.account === 'Current account' ? 'Savings' : 'Current account';
+      out.category = 'Transfer';
+    } else {
+      if (hasWord(t, 'cash')) out.account = 'Cash';
+      else if (hasWord(t, 'savings')) out.account = 'Savings';
+      else out.account = 'Current account';
+    }
+
+    if (out.type === 'Income') {
+      out.category = /bonus/.test(t) ? 'Bonus' : /salary|got paid/.test(t) ? 'Salary' : 'Other income';
+    } else if (out.type === 'Expense') {
+      const subs = subList();
+      let best = null;
+      const consider = (word, cat, sub) => {
+        if (!word || !hasWord(t, word)) return;
+        if (!best || norm(word).length > norm(best.word).length) best = {word, cat, sub};
+      };
+      subs.forEach((s) => consider(s.subcategory, s.category, s.subcategory));
+      SYN.forEach(([w, c, s]) => consider(w, c, s));
+      catList().filter((c) => c.type === 'Expense').forEach((c) => consider(c.category, c.category, ''));
+      if (best && !best.sub) {
+        const inCat = subs.find((s) => s.category === best.cat && hasWord(t, s.subcategory));
+        if (inCat) best.sub = inCat.subcategory;
+      }
+      if (best) { out.category = best.cat; out.subcategory = best.sub; }
+    }
+
+    let note = raw
+      .replace(num ? num[1] : '', ' ')
+      .replace(/\b(mad|dh|dhs|dirhams?|spent|paid|for|on|from|my|the|in|with|yesterday|today|cash|by card|card|current account|log|logged|i)\b/gi, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (out.type === 'Transfer') note = '';
+    if (note) out.note = note.charAt(0).toUpperCase() + note.slice(1);
+    return out;
+  };
+
+  /* ---------- The sheet ---------- */
+  const S = {mode: 'add', id: null, type: 'Expense', date: isoDay(0), busy: false, armDelete: false, typedNote: false};
+
+  const fillCats = (keep) => {
+    const sel = $('log-cat');
+    const want = S.type === 'Income' ? 'Income' : 'Expense';
+    const list = catList().filter((c) => c.type === want).map((c) => c.category);
+    const cur = keep || sel.value;
+    sel.replaceChildren(...list.map((c) => new Option(c, c)));
+    if (cur && list.includes(cur)) sel.value = cur;
+    else if (cur) { sel.append(new Option(cur, cur)); sel.value = cur; }
+    fillSubs();
+  };
+  const fillSubs = (keep) => {
+    const sel = $('log-sub');
+    const cur = keep !== undefined ? keep : sel.value;
+    const list = subList().filter((s) => s.category === $('log-cat').value).map((s) => s.subcategory);
+    sel.replaceChildren(new Option('—', ''), ...list.map((s) => new Option(s, s)));
+    sel.value = list.includes(cur) ? cur : '';
+    $('log-sub-f').hidden = S.type !== 'Expense' || !list.length;
+  };
+  const setType = (type) => {
+    S.type = type;
+    document.querySelectorAll('#log-type button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === type));
+    $('log-to-f').hidden = type !== 'Transfer';
+    $('log-cat-f').hidden = type === 'Transfer';
+    $('log-acc-k').textContent = type === 'Transfer' ? 'From account' : type === 'Income' ? 'Into account' : 'Paid from';
+    fillCats();
+  };
+  const setDate = (iso) => {
+    S.date = iso;
+    $('log-date').value = iso;
+    document.querySelectorAll('[data-day]').forEach((b) => b.classList.toggle('is-on', isoDay(Number(b.dataset.day)) === iso));
+  };
+  const msg = (text, bad) => { const m = $('log-msg'); m.textContent = text || ''; m.classList.toggle('is-bad', !!bad); };
+  const busy = (on) => {
+    S.busy = on;
+    $('log-save').disabled = on;
+    $('log-delete').disabled = on;
+    $('log-save').textContent = on ? 'Saving…' : 'Save';
+  };
+
+  const apply = (p) => {
+    if (p.type) setType(p.type);
+    if (typeof p.amount === 'number' && p.amount > 0) $('log-amount').value = String(p.amount);
+    if (p.account) $('log-account').value = p.account;
+    if (p.toAccount) $('log-to').value = p.toAccount;
+    if (p.category && p.type !== 'Transfer') { fillCats(p.category); fillSubs(p.subcategory || ''); }
+    if (p.date) setDate(p.date);
+    if (p.note !== undefined && !S.typedNote) $('log-note').value = p.note || '';
+  };
+
+  const open = () => {
+    $('log-sheet').hidden = false;
+    document.body.style.overflow = 'hidden';
+  };
+  const close = () => {
+    stopMic();
+    $('log-sheet').hidden = true;
+    document.body.style.overflow = '';
+  };
+
+  const openAdd = () => {
+    if (!MB.api.configured()) { showSetup(); return; }
+    S.mode = 'add'; S.id = null; S.armDelete = false; S.typedNote = false;
+    $('log-title').textContent = 'Log a transaction';
+    $('log-say').hidden = false;
+    $('log-delete').hidden = true;
+    $('log-form').reset();
+    setType('Expense');
+    $('log-account').value = 'Current account';
+    $('log-to').value = 'Savings';
+    setDate(isoDay(0));
+    msg('');
+    busy(false);
+    open();
+    requestAnimationFrame(() => $('log-text').focus());
+  };
+
+  const openEdit = (d) => {
+    if (!MB.api.configured()) { showSetup(); return; }
+    S.mode = 'edit'; S.id = d.id; S.armDelete = false; S.typedNote = true;
+    $('log-title').textContent = 'Change transaction';
+    $('log-say').hidden = true;
+    $('log-delete').hidden = false;
+    $('log-delete').textContent = 'Delete';
+    setType(d.type || 'Expense');
+    $('log-amount').value = d.amount != null ? String(d.amount) : '';
+    $('log-account').value = ACCS.includes(d.account) ? d.account : 'Current account';
+    $('log-to').value = ACCS.includes(d.toAccount) ? d.toAccount : 'Savings';
+    if (d.type !== 'Transfer') { fillCats(d.category); fillSubs(d.subcategory || ''); }
+    $('log-note').value = d.note || '';
+    setDate(d.date || isoDay(0));
+    S.recurringItem = d.recurringItem || '';
+    msg(d.recurringItem ? `Linked to the planned payment "${d.recurringItem}".` : '');
+    busy(false);
+    open();
+  };
+
+  const collect = () => {
+    const amount = Math.round(Number(String($('log-amount').value).replace(/\s/g, '').replace(',', '.')) * 100) / 100;
+    if (!(amount > 0)) throw new Error('Enter an amount.');
+    const tx = {
+      type: S.type, amount, account: $('log-account').value, date: $('log-date').value || S.date,
+      note: $('log-note').value.trim()
+    };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tx.date)) throw new Error('Pick a date.');
+    if (S.type === 'Transfer') {
+      tx.toAccount = $('log-to').value;
+      tx.category = 'Transfer';
+      if (tx.toAccount === tx.account) throw new Error('Pick a different account to move the money to.');
+    } else {
+      tx.category = $('log-cat').value;
+      if (!tx.category) throw new Error('Pick a category.');
+      if (S.type === 'Expense') tx.subcategory = $('log-sub').value;
+    }
+    if (S.mode === 'edit' && S.recurringItem) tx.recurringItem = S.recurringItem;
+    return tx;
+  };
+
+  const save = async () => {
+    if (S.busy) return;
+    let tx;
+    try { tx = collect(); } catch (e) { msg(e.message, true); return; }
+    busy(true); msg('');
+    try {
+      if (S.mode === 'edit') await MB.api.write('update', {id: S.id, tx});
+      else await MB.api.write('add', {tx});
+      close();
+      confirmToast(S.mode === 'edit' ? 'Changed' : `Logged ${money(tx.amount)} MAD`);
+    } catch (e) {
+      msg(e.message, true);
+    } finally { busy(false); }
+  };
+
+  const del = async () => {
+    if (S.busy || S.mode !== 'edit') return;
+    if (!S.armDelete) { S.armDelete = true; $('log-delete').textContent = 'Tap again to delete'; return; }
+    busy(true); msg('');
+    try {
+      await MB.api.write('delete', {id: S.id});
+      close();
+      confirmToast('Deleted');
+    } catch (e) { msg(e.message, true); }
+    finally { busy(false); }
+  };
+
+  /* ---------- Voice ---------- */
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  const stopMic = () => { if (rec) { try { rec.stop(); } catch (e) { /* ignore */ } } };
+  const startMic = () => {
+    if (!SR) { msg('Voice isn\'t available in this browser. Use the keyboard\'s mic instead.', true); $('log-text').focus(); return; }
+    if (rec) { stopMic(); return; }
+    rec = new SR();
+    rec.lang = localStorage.getItem('mb.voiceLang') || 'en-US';
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    $('log-mic').classList.add('is-live');
+    msg('Listening…');
+    rec.onresult = (ev) => {
+      const text = Array.from(ev.results).map((r) => r[0].transcript).join(' ');
+      $('log-text').value = text;
+      apply(parse(text));
+    };
+    rec.onerror = (ev) => { msg(ev.error === 'not-allowed' ? 'Allow the microphone for this app to use voice.' : 'Didn\'t catch that. Try again or type it.', true); };
+    rec.onend = () => { rec = null; $('log-mic').classList.remove('is-live'); if ($('log-msg').textContent === 'Listening…') msg(''); };
+    try { rec.start(); } catch (e) { rec = null; $('log-mic').classList.remove('is-live'); }
+  };
+
+  /* ---------- Wiring ---------- */
+  $('log-open').addEventListener('click', openAdd);
+  $('log-close').addEventListener('click', close);
+  $('log-sheet').addEventListener('click', (ev) => { if (ev.target === $('log-sheet')) close(); });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('log-sheet').hidden) close(); });
+  $('log-text').addEventListener('input', () => apply(parse($('log-text').value)));
+  $('log-text').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('log-amount').value ? save() : $('log-amount').focus(); } });
+  $('log-note').addEventListener('input', () => { S.typedNote = true; });
+  $('log-mic').addEventListener('click', startMic);
+  document.querySelectorAll('#log-type button').forEach((b) => b.addEventListener('click', () => setType(b.dataset.v)));
+  $('log-cat').addEventListener('change', () => fillSubs(''));
+  document.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => setDate(isoDay(Number(b.dataset.day)))));
+  $('log-date').addEventListener('change', () => setDate($('log-date').value));
+  $('log-form').addEventListener('submit', (ev) => { ev.preventDefault(); save(); });
+  $('log-delete').addEventListener('click', del);
+  dash.onData(() => { if (!$('log-sheet').hidden && !catList().length) fillCats(); });
+
+  /* ---------- Sheet connection ---------- */
+  function showSetup() {
+    const c = MB.getConfig();
+    $('cfg-url').value = c ? c.url : '';
+    $('cfg-key').value = c ? c.key : '';
+    $('cfg-cancel').hidden = !c;
+    $('cfg-msg').textContent = '';
+    $('setup').hidden = false;
+    if ($('setup').scrollIntoView) $('setup').scrollIntoView({block: 'start'});
+  }
+  MB.showSetup = showSetup;
+  $('open-settings').addEventListener('click', () => { if ($('setup').hidden) showSetup(); else $('setup').hidden = true; });
+  $('cfg-cancel').addEventListener('click', () => { $('setup').hidden = true; });
+  $('cfg-save').addEventListener('click', async () => {
+    const url = $('cfg-url').value.trim();
+    const key = $('cfg-key').value.trim();
+    const m = $('cfg-msg');
+    m.classList.remove('is-bad');
+    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { m.textContent = 'Paste the web app URL from Apps Script (it starts with https://script.google.com/).'; m.classList.add('is-bad'); return; }
+    if (!key) { m.textContent = 'Paste the access key.'; m.classList.add('is-bad'); return; }
+    m.textContent = 'Connecting…';
+    await MB.setConfig({url, key});
+    if (MB.hasData()) { m.textContent = ''; $('setup').hidden = true; toast('Connected to your sheet.'); }
+    else { m.textContent = MB.lastError() || 'Couldn\'t connect.'; m.classList.add('is-bad'); }
+  });
+
+  window.MBLog = {openAdd, openEdit, confirmToast, parse};
+})();
+/* Home-screen shortcut "Log a transaction" opens straight into the log sheet */
+if (location.hash === '#log') { history.replaceState(null, '', location.pathname); setTimeout(() => window.MBLog.openAdd(), 0); }
