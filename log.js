@@ -385,6 +385,69 @@
     acts(b, [['Use the form', () => { closeTalk(); openAdd(); $('log-text').value = text; apply(parse(text)); }]]);
   };
 
+  /* Voice edit and delete: show what was found, change nothing until a tap */
+  const plainTx = (c) => {
+    const t = {type: c.type, amount: c.amount, account: c.account, category: c.category, subcategory: c.subcategory || '',
+      date: c.date, note: c.note || '', recurringItem: c.recurringItem || ''};
+    if (c.type === 'Transfer') t.toAccount = c.toAccount;
+    return t;
+  };
+  const shortTx = (c) => `${money(c.amount)} MAD ${c.type === 'Transfer' ? 'transfer' : c.category}${c.subcategory ? ' › ' + c.subcategory : ''}, ${c.account}, ${dayLabel(c.date)}`;
+  const withNote = (c) => describe(c) + (c.note ? ` ("${c.note}")` : '');
+  const handleChange = (r) => {
+    const cands = r.candidates || [];
+    if (!cands.length) {
+      bub('app', 'I couldn\'t find that one among your latest transactions. You can change it from the Activity tab.');
+      return;
+    }
+    if (cands.length === 1) { confirmChange(r.intent, cands[0], r.change || {}); return; }
+    const b = bub('app', r.intent === 'delete' ? 'Which one should I remove?' : 'Which one should I change?');
+    acts(b, cands.map((c) => [shortTx(c), () => { b.querySelector('.mb-bub-acts').remove(); bub('me', shortTx(c)); confirmChange(r.intent, c, r.change || {}); }]));
+  };
+  const confirmChange = (intent, c, change) => {
+    const old = plainTx(c);
+    if (intent === 'delete') {
+      const b = bub('app', `Remove this one? ${withNote(c)}.`);
+      acts(b, [['Remove it', () => { b.querySelector('.mb-bub-acts').remove(); runChange('delete', c.id, old, null); }],
+        ['Keep it', () => { b.querySelector('.mb-bub-acts').remove(); bub('app', 'Kept. Nothing changed.'); }]]);
+      return;
+    }
+    const keys = Object.keys(change);
+    if (!keys.length) {
+      const b = bub('app', `I found ${withNote(c)}, but didn't catch what should change.`);
+      acts(b, [['Open it', () => { closeTalk(); openEdit(Object.assign({}, c)); }]]);
+      return;
+    }
+    const next = Object.assign({}, old, change);
+    if (change.category && change.subcategory === undefined) next.subcategory = '';
+    const b = bub('app', `Change this one? ${withNote(c)}. It becomes: ${describe(next)}.`);
+    acts(b, [['Change it', () => { b.querySelector('.mb-bub-acts').remove(); runChange('update', c.id, old, next); }],
+      ['Cancel', () => { b.querySelector('.mb-bub-acts').remove(); bub('app', 'Cancelled. Nothing changed.'); }]]);
+  };
+  const runChange = async (action, id, old, next) => {
+    const w = bub('app', action === 'delete' ? 'Removing it…' : 'Changing it…', 'is-wait');
+    talkBusy(true);
+    try {
+      if (action === 'delete') await MB.api.write('delete', {id});
+      else await MB.api.write('update', {id, tx: next});
+      w.remove();
+      const done = bub('app', (action === 'delete' ? `Removed. ${describe(old)}.` : `Changed. Now: ${describe(next)}.`) + leftLine(), 'is-ok');
+      acts(done, [['Undo', async () => {
+        done.querySelector('.mb-bub-acts').remove();
+        const u = bub('app', 'Putting it back…', 'is-wait');
+        talkBusy(true);
+        try {
+          if (action === 'delete') await MB.api.write('add', {tx: old});
+          else await MB.api.write('update', {id, tx: old});
+          u.className = 'mb-bub is-app'; u.textContent = 'Put back as it was.';
+        } catch (e) { u.className = 'mb-bub is-app is-bad'; u.textContent = e.message; }
+        finally { talkBusy(false); }
+      }]]);
+    } catch (e) {
+      w.className = 'mb-bub is-app is-bad'; w.textContent = e.message;
+    } finally { talkBusy(false); }
+  };
+
   const ASK = {
     account: 'Was it cash or the current account?',
     amount: 'How much was it?',
@@ -448,6 +511,7 @@
       const r = await MB.api.write('log', {text});
       w.remove();
       if (r.saved) { doneBubble(r.tx, r.id); return; }
+      if (r.intent === 'edit' || r.intent === 'delete') { handleChange(r); return; }
       T.pending = r.tx || {};
       T.missing = (r.missing || []).slice();
       if (!T.missing.length) { saveTalk(); return; }
@@ -513,7 +577,7 @@
     chat.replaceChildren();
     T.pending = null; T.missing = []; talkBusy(false);
     bub('app', 'What did you spend or receive?');
-    $('talk-hint').textContent = 'Tap the mic and say it, for example "50 dirhams groceries cash".';
+    $('talk-hint').textContent = 'Say it, for example "50 dirhams groceries cash". To fix one, say "remove the last one".';
     $('talk-text').value = '';
     $('talk-sheet').hidden = false;
     document.body.style.overflow = 'hidden';

@@ -49,12 +49,17 @@ To change the key, run `setup` again and paste the new key into the app.
    The free tier needs no card. Google says it may use free-tier requests to improve its products.
 2. In the sheet, **Extensions > Macros > Add Gemini key**, paste the key, **OK**.
    (Or in the Apps Script editor, **Project Settings > Script properties**: name `GEMINI_KEY`, value the key.)
-3. Reopen the app. A green star button appears next to the mic in the log form.
-   Type or say a sentence, tap the star (or Enter; after speaking it runs by itself),
-   check the form, tap Save.
+3. Reopen the app. Tap **+** and say it, for example "50 dirhams groceries cash".
+   The script asks Gemini to read the sentence and saves the row straight away. If the amount,
+   the category or (for an expense) cash versus current account isn't clear, the app asks first.
+   You can also say "remove the last one" or "the 20 dirham groceries was actually 25":
+   the app shows the transaction it found and changes nothing until you tap to confirm.
+   **Use the form instead** opens the old form; its green star fills the form with Gemini.
 
-Only the sentence, today's date and your category names go to Gemini. It never writes to the sheet:
-you still tap Save. To use another model, add a script property `GEMINI_MODEL`
+What goes to Gemini: the sentence, today's date and your category names. When the sentence sounds
+like a change or removal (remove, delete, wrong, actually, supprime, en fait…), your 30 latest
+transactions go too, so Gemini can find the one you mean. Never balances or totals.
+To use another model, add a script property `GEMINI_MODEL`
 (default `gemini-flash-lite-latest`). This key is separate from a Google AI Pro subscription.
 
 ### Updating the script later

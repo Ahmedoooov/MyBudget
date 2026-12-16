@@ -9,8 +9,9 @@
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).
  *
  * Optional Gemini logging: in Project Settings > Script properties, add GEMINI_KEY
- * (a Gemini API key from Google AI Studio). Only the sentence you type or say, the date
- * and your category names are sent to Gemini, never balances or other rows.
+ * (a Gemini API key from Google AI Studio). The sentence you type or say, the date and your
+ * category names are sent to Gemini; when the sentence asks to change or remove something,
+ * your 30 latest transactions too. Never balances or totals.
  */
 
 var TZ = 'Africa/Casablanca';
@@ -92,6 +93,9 @@ function doPost(e) {
        the row is written straight away. Otherwise the app gets back what is missing and asks. */
     var parsed;
     try { parsed = geminiParse_(body.text); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
+    if (parsed.intent === 'edit' || parsed.intent === 'delete') {
+      return json_({ok: true, result: {saved: false, intent: parsed.intent, candidates: parsed.candidates, change: parsed.change}});
+    }
     var tx = parsed.tx || {};
     var missing = [];
     if (!(tx.amount > 0)) missing.push('amount');
@@ -329,6 +333,25 @@ function saveDailyBudget_() {
 }
 
 /* ---------- Gemini (optional): turns one sentence into a form to check. It never writes. ---------- */
+/* Words that suggest the person wants to change or remove something already logged. Only then are recent rows sent to Gemini. */
+var CHANGE_WORDS = /(remove|delete|cancel|undo|erase|wrong|mistake|actually|change|edit|correct|fix|instead|should be|supprim|annul|efface|enl[eè]v|modifi|corrig|en fait|plut[oô]t|au lieu|tromp)/i;
+
+/* The latest transactions as app objects, newest (highest id) first. */
+function recentTx_(n) {
+  var sh = sheet_('Transactions');
+  var last = lastRowInA_(sh);
+  if (last < 2) return [];
+  var start = Math.max(2, last - 199);
+  var rows = sh.getRange(start, 1, last - start + 1, 10).getValues();
+  return rows.filter(function (r) { return String(r[0]).trim() !== ''; }).map(function (r) {
+    return {
+      id: Number(r[0]), date: cellISO_(r[1]), type: String(r[2]), amount: Math.round(Number(r[3]) * 100) / 100,
+      category: String(r[4]), account: String(r[5]), toAccount: String(r[6] || ''), note: String(r[7] || ''),
+      recurringItem: String(r[8] || ''), subcategory: String(r[9] || '')
+    };
+  }).sort(function (a, b) { return b.id - a.id; }).slice(0, n);
+}
+
 function geminiKey_() { return PropertiesService.getScriptProperties().getProperty('GEMINI_KEY') || ''; }
 
 function geminiParse_(text) {
@@ -344,6 +367,8 @@ function geminiParse_(text) {
     var s = subs.filter(function (x) { return x[0] === r[0]; }).map(function (x) { return x[1]; });
     return '- ' + r[0] + ' (' + r[1] + ')' + (s.length ? ': ' + s.join(', ') : '');
   }).join('\n');
+  var mayChange = CHANGE_WORDS.test(text);
+  var recent = mayChange ? recentTx_(30) : [];
   var instruction = [
     'You turn one sentence about money into one budget transaction. The sentence may be in English, French or Moroccan Darija.',
     'Today is ' + today + ' (' + Utilities.formatDate(new Date(), TZ, 'EEEE') + '). Currency is MAD (dirhams).',
@@ -356,7 +381,13 @@ function geminiParse_(text) {
     'date: YYYY-MM-DD. Yesterday, a weekday or a date in the sentence counts; otherwise today.',
     'note: 1 to 4 words in the language of the sentence, without the amount or the account.',
     'If no amount is given, set amount to 0.'
-  ].join('\n');
+  ].concat(mayChange ? [
+    'intent: add for a new transaction. delete if the person asks to remove, delete or cancel a transaction already logged. edit if they say a transaction already logged was wrong or should change.',
+    'targetIds: for edit or delete, the ids from the list below that match what they describe, best match first. "The last one" or "the previous one" means the first row of the list. Give several ids only when several fit equally well. Empty for add.',
+    'For edit, put only what changes in changeAmount (0 if the amount stays), changeAccount, changeCategory, changeSubcategory, changeDate and changeNote; leave the others empty.',
+    'Recent transactions, newest first (id | date | type | amount | category > subcategory | account -> to account | note):',
+    recent.map(function (r) { return r.id + ' | ' + r.date + ' | ' + r.type + ' | ' + r.amount + ' | ' + r.category + (r.subcategory ? ' > ' + r.subcategory : '') + ' | ' + r.account + (r.toAccount ? ' -> ' + r.toAccount : '') + ' | ' + r.note; }).join('\n') || '(none)'
+  ] : []).join('\n');
   var schema = {
     type: 'OBJECT',
     properties: {
@@ -372,6 +403,13 @@ function geminiParse_(text) {
     },
     required: ['type', 'amount', 'account', 'category', 'date', 'accountSaid']
   };
+  if (mayChange) {
+    schema.properties.intent = {type: 'STRING', enum: ['add', 'edit', 'delete']};
+    schema.properties.targetIds = {type: 'ARRAY', items: {type: 'INTEGER'}};
+    ['changeAccount', 'changeCategory', 'changeSubcategory', 'changeDate', 'changeNote'].forEach(function (k) { schema.properties[k] = {type: 'STRING'}; });
+    schema.properties.changeAmount = {type: 'NUMBER'};
+    schema.required = schema.required.concat(['intent', 'targetIds']);
+  }
   var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
     method: 'post',
     contentType: 'application/json',
@@ -409,5 +447,27 @@ function geminiParse_(text) {
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(g.date || '')) && g.date <= today) out.date = g.date;
   if (g.note) out.note = String(g.note).slice(0, 80);
-  return {tx: out, model: model};
+  var intent = mayChange && (g.intent === 'edit' || g.intent === 'delete') ? g.intent : 'add';
+  if (intent === 'add') return {tx: out, model: model, intent: 'add'};
+  /* Edit or delete: never written here. The app shows the matching rows and waits for a tap. */
+  var byId = {};
+  recent.forEach(function (r) { byId[r.id] = r; });
+  var candidates = (g.targetIds || []).map(function (id) { return byId[id]; }).filter(Boolean).slice(0, 4);
+  var change = {};
+  if (intent === 'edit') {
+    var ca = Math.round(Number(g.changeAmount) * 100) / 100;
+    if (ca > 0) change.amount = ca;
+    if (ACCOUNTS.indexOf(g.changeAccount) >= 0) change.account = g.changeAccount;
+    var cc = cats.filter(function (r) { return r[0] === g.changeCategory && r[1] !== 'Transfer'; })[0];
+    if (cc) {
+      change.category = cc[0];
+      change.subcategory = subs.some(function (x) { return x[0] === cc[0] && x[1] === g.changeSubcategory; }) ? g.changeSubcategory : '';
+    } else if (g.changeSubcategory) {
+      var sc = subs.filter(function (x) { return x[1] === g.changeSubcategory; })[0];
+      if (sc) { change.category = sc[0]; change.subcategory = sc[1]; }
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(g.changeDate || '')) && g.changeDate <= today) change.date = g.changeDate;
+    if (g.changeNote) change.note = String(g.changeNote).slice(0, 80);
+  }
+  return {intent: intent, candidates: candidates, change: change, model: model};
 }
