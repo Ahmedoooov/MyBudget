@@ -63,8 +63,8 @@ function addGeminiKey() {
   var ui = SpreadsheetApp.getUi();
   var r = ui.prompt('Add Gemini key', 'Paste the API key you created in Google AI Studio, then press OK.', ui.ButtonSet.OK_CANCEL);
   if (r.getSelectedButton() !== ui.Button.OK) return;
-  var k = String(r.getResponseText() || '').trim();
-  if (!/^[A-Za-z0-9_\-]{20,}$/.test(k)) { ui.alert('That doesn\'t look like a Gemini API key. Nothing was saved.'); return; }
+  var k = String(r.getResponseText() || '').replace(/[\s"'`\u200B-\u200D\uFEFF]/g, '');
+  if (k.length < 20 || k.length > 200 || /[^\x21-\x7E]/.test(k)) { ui.alert('That doesn\'t look like a Gemini API key (it should be one long line with no spaces). Nothing was saved.'); return; }
   PropertiesService.getScriptProperties().setProperty('GEMINI_KEY', k);
   ui.alert('Saved. Reopen the app on your phone and the star button next to the mic will appear.');
 }
