@@ -322,8 +322,213 @@
     }
   };
 
+  /* ---------- Talk-to-log: say it, Gemini understands it, the sheet gets it ---------- */
+  const T = {pending: null, missing: [], busy: false, rec: null, liveBub: null, heard: ''};
+  const chat = $('talk-chat');
+  const bub = (who, text, cls) => {
+    const b = document.createElement('div');
+    b.className = 'mb-bub ' + (who === 'me' ? 'is-me' : 'is-app') + (cls ? ' ' + cls : '');
+    b.textContent = text;
+    chat.appendChild(b);
+    chat.scrollTop = chat.scrollHeight;
+    return b;
+  };
+  const acts = (b, list) => {
+    const row = document.createElement('div');
+    row.className = 'mb-bub-acts';
+    list.forEach(([label, fn]) => {
+      const c = document.createElement('button');
+      c.type = 'button'; c.className = 'mb-chip'; c.textContent = label;
+      c.addEventListener('click', () => { if (!T.busy) fn(); });
+      row.appendChild(c);
+    });
+    b.appendChild(row);
+    chat.scrollTop = chat.scrollHeight;
+  };
+  const dayLabel = (iso) => iso === isoDay(0) ? 'today' : iso === isoDay(-1) ? 'yesterday' : iso;
+  const describe = (tx) => {
+    const when = dayLabel(tx.date || isoDay(0));
+    if (tx.type === 'Transfer') return `${money(tx.amount)} MAD moved from ${tx.account} to ${tx.toAccount}, ${when}`;
+    const cat = tx.category + (tx.subcategory ? ' › ' + tx.subcategory : '');
+    return `${tx.type === 'Income' ? 'Income' : 'Expense'} of ${money(tx.amount)} MAD, ${cat}, ${tx.account}, ${when}`;
+  };
+  const leftLine = () => {
+    const left = metric('today', 'metric', 'Left for today');
+    const budget = metric('today', 'metric', "Today's budget");
+    return left !== null && budget !== null ? ` Left for today: ${money(left)} of ${money(budget)} MAD.` : '';
+  };
+  const talkBusy = (on) => {
+    T.busy = on;
+    $('talk-mic').disabled = on;
+    $('talk-send').disabled = on;
+  };
+
+  const doneBubble = (tx, id) => {
+    const b = bub('app', `Logged. ${describe(tx)}.` + leftLine(), 'is-ok');
+    acts(b, [
+      ['Undo', () => undo(id, b)],
+      ['Change', () => { closeTalk(); openEdit(Object.assign({}, tx, {id})); }],
+      ['Log another', () => { startTalkMic(); }]
+    ]);
+    $('talk-hint').textContent = 'Tap the mic to log another one.';
+  };
+  const undo = async (id, b) => {
+    if (!id) return;
+    b.querySelector('.mb-bub-acts').remove();
+    const w = bub('app', 'Removing it…', 'is-wait');
+    talkBusy(true);
+    try { await MB.api.write('delete', {id}); w.className = 'mb-bub is-app'; w.textContent = 'Removed from the sheet.'; }
+    catch (e) { w.className = 'mb-bub is-app is-bad'; w.textContent = e.message; }
+    finally { talkBusy(false); }
+  };
+  const fallback = (b, text) => {
+    acts(b, [['Use the form', () => { closeTalk(); openAdd(); $('log-text').value = text; apply(parse(text)); }]]);
+  };
+
+  const ASK = {
+    account: 'Was it cash or the current account?',
+    amount: 'How much was it?',
+    category: 'Which category?'
+  };
+  const askNext = () => {
+    const field = T.missing[0];
+    const b = bub('app', ASK[field]);
+    if (field === 'account') acts(b, ACCS.map((a) => [a, () => answer(a)]));
+    if (field === 'category') {
+      const want = T.pending.type === 'Income' ? 'Income' : 'Expense';
+      acts(b, catList().filter((c) => c.type === want).map((c) => [c.category, () => answer(c.category)]));
+    }
+    $('talk-hint').textContent = 'Tap an answer, or tap the mic and say it.';
+  };
+  const answer = (text) => {
+    const field = T.missing[0];
+    if (!field || !T.pending) return;
+    bub('me', text);
+    const t = norm(text);
+    const tx = T.pending;
+    let ok = false;
+    if (field === 'account') {
+      const a = ACCS.find((x) => norm(x) === t) ||
+        (/\b(cash|especes|liquide|espece|kash)\b/.test(t) ? 'Cash' : /\b(savings?|epargne)\b/.test(t) ? 'Savings' : /\b(current|card|carte|bank|banque|compte|account)\b/.test(t) ? 'Current account' : '');
+      if (a) { tx.account = a; ok = true; }
+    } else if (field === 'amount') {
+      const p = parse(text);
+      if (p.amount > 0) { tx.amount = p.amount; ok = true; }
+    } else if (field === 'category') {
+      const want = tx.type === 'Income' ? 'Income' : 'Expense';
+      const cats = catList().filter((c) => c.type === want);
+      const exact = cats.find((c) => norm(c.category) === t || hasWord(t, c.category));
+      const p = parse(text);
+      if (exact) { tx.category = exact.category; tx.subcategory = ''; ok = true; }
+      else if (p.category && cats.some((c) => c.category === p.category)) { tx.category = p.category; tx.subcategory = p.subcategory || ''; ok = true; }
+    }
+    if (!ok) { askNext(); return; }
+    T.missing.shift();
+    if (T.missing.length) askNext();
+    else saveTalk();
+  };
+  const saveTalk = async () => {
+    const tx = Object.assign({}, T.pending);
+    delete tx.accountSaid;
+    T.pending = null;
+    const w = bub('app', 'Saving to your sheet…', 'is-wait');
+    talkBusy(true);
+    try {
+      const r = await MB.api.write('add', {tx});
+      w.remove();
+      doneBubble(tx, r.id);
+    } catch (e) {
+      w.className = 'mb-bub is-app is-bad'; w.textContent = e.message;
+    } finally { talkBusy(false); }
+  };
+  const logIt = async (text) => {
+    const w = bub('app', 'Logging it…', 'is-wait');
+    talkBusy(true);
+    try {
+      const r = await MB.api.write('log', {text});
+      w.remove();
+      if (r.saved) { doneBubble(r.tx, r.id); return; }
+      T.pending = r.tx || {};
+      T.missing = (r.missing || []).slice();
+      if (!T.missing.length) { saveTalk(); return; }
+      askNext();
+    } catch (e) {
+      const m = String(e && e.message || '');
+      w.className = 'mb-bub is-app is-bad';
+      w.textContent = m === 'gemini_off' ? 'Gemini isn\'t set up in the sheet yet, so use the form for now.'
+        : m === 'unknown_action' ? 'The sheet script needs updating before voice logging works. Use the form for now.'
+        : m;
+      fallback(w, text);
+    } finally { talkBusy(false); }
+  };
+  const sendTalk = (text) => {
+    text = String(text || '').trim();
+    if (!text || T.busy) return;
+    if (T.pending && T.missing.length) { answer(text); return; }
+    bub('me', text);
+    logIt(text);
+  };
+
+  const stopTalkMic = () => { if (T.rec) { try { T.rec.stop(); } catch (e) { /* ignore */ } } };
+  const startTalkMic = () => {
+    if (T.busy) return;
+    if (!SR) { $('talk-hint').textContent = 'Voice isn\'t available here. Type it, or use the keyboard\'s mic.'; $('talk-text').focus(); return; }
+    if (T.rec) { stopTalkMic(); return; }
+    const r = new SR();
+    T.rec = r; T.heard = ''; T.liveBub = null;
+    r.lang = localStorage.getItem('mb.voiceLang') || 'en-US';
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    $('talk-mic').classList.add('is-live');
+    $('talk-hint').textContent = 'Listening… tap the mic again when you\'re done.';
+    r.onresult = (ev) => {
+      T.heard = Array.from(ev.results).map((x) => x[0].transcript).join(' ').trim();
+      if (!T.liveBub) T.liveBub = bub('me', T.heard, 'is-live');
+      else { T.liveBub.textContent = T.heard; chat.scrollTop = chat.scrollHeight; }
+    };
+    r.onerror = (ev) => {
+      $('talk-hint').textContent = ev.error === 'not-allowed' ? 'Allow the microphone for this app, then tap the mic again.' : ev.error === 'no-speech' ? 'I didn\'t hear anything. Tap the mic and try again.' : 'I didn\'t catch that. Tap the mic and try again, or type it.';
+    };
+    r.onend = () => {
+      T.rec = null;
+      $('talk-mic').classList.remove('is-live');
+      if (T.liveBub) T.liveBub.remove();
+      T.liveBub = null;
+      const text = T.heard; T.heard = '';
+      if (text && !$('talk-sheet').hidden) sendTalk(text);
+      else if (/Listening/.test($('talk-hint').textContent)) $('talk-hint').textContent = 'Tap the mic and say it.';
+    };
+    try { r.start(); } catch (e) { T.rec = null; $('talk-mic').classList.remove('is-live'); }
+  };
+  const closeTalk = () => {
+    stopTalkMic();
+    T.heard = '';
+    $('talk-sheet').hidden = true;
+    document.body.style.overflow = '';
+  };
+  const openTalk = (withMic) => {
+    if (!MB.api.configured()) { showSetup(); return; }
+    const r = MB.api.raw();
+    if (r && !geminiOn()) { openAdd(); return; }
+    chat.replaceChildren();
+    T.pending = null; T.missing = []; talkBusy(false);
+    bub('app', 'What did you spend or receive?');
+    $('talk-hint').textContent = 'Tap the mic and say it, for example "50 dirhams groceries cash".';
+    $('talk-text').value = '';
+    $('talk-sheet').hidden = false;
+    document.body.style.overflow = 'hidden';
+    if (withMic !== false) startTalkMic();
+  };
+
+  $('talk-mic').addEventListener('click', startTalkMic);
+  $('talk-close').addEventListener('click', closeTalk);
+  $('talk-sheet').addEventListener('click', (ev) => { if (ev.target === $('talk-sheet')) closeTalk(); });
+  $('talk-form').addEventListener('submit', (ev) => { ev.preventDefault(); const v = $('talk-text').value; $('talk-text').value = ''; stopTalkMic(); sendTalk(v); });
+  $('talk-form-open').addEventListener('click', () => { closeTalk(); openAdd(); });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('talk-sheet').hidden) closeTalk(); });
+
   /* ---------- Wiring ---------- */
-  $('log-open').addEventListener('click', openAdd);
+  $('log-open').addEventListener('click', () => openTalk());
   $('log-close').addEventListener('click', close);
   $('log-sheet').addEventListener('click', (ev) => { if (ev.target === $('log-sheet')) close(); });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('log-sheet').hidden) close(); });
@@ -445,7 +650,7 @@
   $('cfg-cancel').addEventListener('click', stopScan);
   $('open-settings').addEventListener('click', () => { if ($('setup').hidden) stopScan(); });
 
-  window.MBLog = {openAdd, openEdit, confirmToast, parse};
+  window.MBLog = {openAdd, openEdit, openTalk, confirmToast, parse};
 })();
 /* Home-screen shortcut "Log a transaction" opens straight into the log sheet */
-if (location.hash === '#log') { history.replaceState(null, '', location.pathname); setTimeout(() => window.MBLog.openAdd(), 0); }
+if (location.hash === '#log') { history.replaceState(null, '', location.pathname); setTimeout(() => window.MBLog.openTalk(false), 0); }

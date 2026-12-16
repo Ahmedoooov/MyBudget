@@ -126,3 +126,23 @@ div.dash-skeleton:empty { min-height: 64px; border-radius: 12px; background: col
 .mb-manual[open] { display: flex; flex-direction: column; gap: 10px; }
 .mb-setup ol { margin: 0; padding-left: 20px; color: var(--color-fg-muted); font-size: 13px; line-height: 1.5; }
 .mb-setup[hidden], .mb-scan[hidden] { display: none; }
+.mb-f[hidden] { display: none; }
+/* Talk-to-log */
+.mb-talk { min-height: 52vh; }
+.mb-chat { display: flex; flex-direction: column; gap: 8px; flex: 1; overflow-y: auto; min-height: 80px; }
+.mb-bub { max-width: 86%; padding: 10px 13px; border-radius: 16px; font-size: 15px; line-height: 1.4; }
+.mb-bub.is-me { align-self: flex-end; background: #2F5596; color: #fff; border-bottom-right-radius: 6px; }
+.mb-bub.is-me.is-live { opacity: .7; }
+.mb-bub.is-app { align-self: flex-start; background: color-mix(in srgb, var(--color-fg) 7%, transparent); border-bottom-left-radius: 6px; }
+.mb-bub.is-ok { background: color-mix(in srgb, #0D9488 18%, transparent); }
+.mb-bub.is-bad { background: color-mix(in srgb, var(--color-bad) 14%, transparent); }
+.mb-bub.is-wait::after { content: ''; display: inline-block; width: 12px; height: 12px; margin-left: 8px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -1px; animation: ba-spin .8s linear infinite; }
+.mb-bub-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mb-talk-mic { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.mb-talk-mic .mb-hint { text-align: center; }
+.mb-bigmic { width: 76px; height: 76px; border-radius: 50%; border: none; cursor: pointer; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #1F3864 0%, #2F5596 100%); box-shadow: 0 8px 22px rgba(31, 56, 100, .35); }
+.mb-bigmic svg { width: 32px; height: 32px; }
+.mb-bigmic.is-live { background: var(--color-bad); animation: mb-ring 1.2s ease-out infinite; }
+.mb-bigmic:disabled { opacity: .5; }
+@keyframes mb-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-bad) 55%, transparent); } 100% { box-shadow: 0 0 0 18px transparent; } }
+.mb-linkbtn { border: none; background: transparent; color: var(--color-fg-muted); font-size: 13px; text-decoration: underline; cursor: pointer; padding: 4px; align-self: center; }

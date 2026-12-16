@@ -87,19 +87,40 @@ function doPost(e) {
   if (body.action === 'parse') {
     try { return json_({ok: true, result: geminiParse_(body.text)}); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
   }
+  if (body.action === 'log') {
+    /* Talk-to-log: Gemini reads the sentence; if amount, category and (for an expense) the account are clear,
+       the row is written straight away. Otherwise the app gets back what is missing and asks. */
+    var parsed;
+    try { parsed = geminiParse_(body.text); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
+    var tx = parsed.tx || {};
+    var missing = [];
+    if (!(tx.amount > 0)) missing.push('amount');
+    if (tx.type !== 'Transfer' && !tx.category) missing.push('category');
+    if (tx.type === 'Expense' && !tx.accountSaid) missing.push('account');
+    if (missing.length) return json_({ok: true, result: {saved: false, tx: tx, missing: missing}});
+    var w = writeLocked_(body, 'add', {tx: tx});
+    if (w.ok) w.result = {saved: true, tx: tx, id: w.result && w.result.id};
+    return json_(w);
+  }
+  return json_(writeLocked_(body, body.action, body));
+}
+
+/* Writes one change under the script lock, saves the daily budget row, and sends back fresh data.
+   The same requestId never writes twice. */
+function writeLocked_(body, action, args) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) return json_({ok: false, error: 'busy'});
+  if (!lock.tryLock(20000)) return {ok: false, error: 'busy'};
   try {
     var cache = CacheService.getScriptCache();
     if (body.requestId) {
       var seen = cache.get('req_' + body.requestId);
-      if (seen) return json_(JSON.parse(seen));
+      if (seen) return JSON.parse(seen);
     }
     var result;
-    if (body.action === 'add') result = addTx_(body.tx || {});
-    else if (body.action === 'update') result = updateTx_(body.id, body.tx || {});
-    else if (body.action === 'delete') result = deleteTx_(body.id);
-    else return json_({ok: false, error: 'unknown_action'});
+    if (action === 'add') result = addTx_(args.tx || {});
+    else if (action === 'update') result = updateTx_(args.id, args.tx || {});
+    else if (action === 'delete') result = deleteTx_(args.id);
+    else return {ok: false, error: 'unknown_action'};
     SpreadsheetApp.flush();
     saveDailyBudget_();
     SpreadsheetApp.flush();
@@ -108,9 +129,9 @@ function doPost(e) {
       var saved = JSON.stringify(out);
       cache.put('req_' + body.requestId, saved.length < 95000 ? saved : JSON.stringify({ok: true, result: result}), 600);
     }
-    return json_(out);
+    return out;
   } catch (err) {
-    return json_({ok: false, error: String(err && err.message || err)});
+    return {ok: false, error: String(err && err.message || err)};
   } finally {
     lock.releaseLock();
   }
@@ -328,6 +349,7 @@ function geminiParse_(text) {
     'Today is ' + today + ' (' + Utilities.formatDate(new Date(), TZ, 'EEEE') + '). Currency is MAD (dirhams).',
     'type: Expense, Income or Transfer. A cash withdrawal or ATM is a Transfer from Current account to Cash. Moving money to savings is a Transfer to Savings.',
     'account: Current account, Savings or Cash. Card or bank means Current account. If nothing is said, use Current account.',
+    'accountSaid: true only if the sentence itself says how it was paid or which account (cash, card, bank, current account, savings, or the same in French or Darija); otherwise false.',
     'toAccount: only for a Transfer.',
     'category and subcategory: copy exactly from this list; leave subcategory empty if none fits. Use Transfer as category for a Transfer.',
     catLines,
@@ -345,9 +367,10 @@ function geminiParse_(text) {
       category: {type: 'STRING'},
       subcategory: {type: 'STRING'},
       date: {type: 'STRING'},
-      note: {type: 'STRING'}
+      note: {type: 'STRING'},
+      accountSaid: {type: 'BOOLEAN'}
     },
-    required: ['type', 'amount', 'account', 'category', 'date']
+    required: ['type', 'amount', 'account', 'category', 'date', 'accountSaid']
   };
   var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
     method: 'post',
@@ -372,6 +395,7 @@ function geminiParse_(text) {
   var amt = Math.round(Number(g.amount) * 100) / 100;
   if (amt > 0) out.amount = amt;
   out.account = ACCOUNTS.indexOf(g.account) >= 0 ? g.account : 'Current account';
+  out.accountSaid = g.accountSaid === true;
   if (out.type === 'Transfer') {
     out.category = 'Transfer';
     out.toAccount = ACCOUNTS.indexOf(g.toAccount) >= 0 && g.toAccount !== out.account ? g.toAccount : (out.account === 'Current account' ? 'Savings' : 'Current account');
