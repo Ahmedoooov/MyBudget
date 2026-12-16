@@ -42,13 +42,13 @@ To change the key, run `setup` again and paste the new key into the app.
 2. Menu (⋮) > **Add to Home screen** > **Install**.
 3. Open it from the home screen, paste the web app URL and the access key, tap **Connect**.
 
-   Easier: in Project Settings > Script properties add `APP_URL` = your web app URL, open the sheet, run `connectPhone` from the editor, and scan the QR code it shows in the sheet with your phone camera. The app opens already connected.
+   Easier: in Project Settings > Script properties add `APP_URL` = your web app URL, then in the sheet choose Extensions > Macros > Connect phone and scan the QR code it shows in the sheet with your phone camera. The app opens already connected.
 
 ### 4. Optional: log with Gemini
 1. Open Google AI Studio (aistudio.google.com), sign in, open **Get API key**, and **Create API key**.
    The free tier needs no card. Google says it may use free-tier requests to improve its products.
-2. In the Apps Script editor, **Project Settings > Script properties > Add script property**:
-   name `GEMINI_KEY`, value the key. **Save**.
+2. In the sheet, **Extensions > Macros > Add Gemini key**, paste the key, **OK**.
+   (Or in the Apps Script editor, **Project Settings > Script properties**: name `GEMINI_KEY`, value the key.)
 3. Reopen the app. A green star button appears next to the mic in the log form.
    Type or say a sentence, tap the star (or Enter; after speaking it runs by itself),
    check the form, tap Save.

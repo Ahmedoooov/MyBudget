@@ -38,7 +38,7 @@ function setup() {
   Logger.log('Your access key (paste it into the app once): ' + key);
 }
 
-/* Connect phone: run connectPhone() from the editor while the sheet is open.
+/* Connect phone: in the sheet, Extensions > Macros > Connect phone.
    It shows a QR code in the sheet; scanning it opens the app already connected.
    The QR is drawn in your browser; the key is never sent anywhere. */
 var APP_PAGE = 'https://ahmedoooov.github.io/MyBudget/';
@@ -56,6 +56,17 @@ function connectPhone() {
     '<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>' +
     '<script>new QRCode(document.getElementById("qr"),{text:' + JSON.stringify(link) + ',width:260,height:260,correctLevel:QRCode.CorrectLevel.M});</script>';
   SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(340).setHeight(420), 'Connect your phone');
+}
+
+/* Add Gemini key: Extensions > Macros > Add Gemini key, paste the key from AI Studio, OK. */
+function addGeminiKey() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt('Add Gemini key', 'Paste the API key you created in Google AI Studio, then press OK.', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var k = String(r.getResponseText() || '').trim();
+  if (!/^[A-Za-z0-9_\-]{20,}$/.test(k)) { ui.alert('That doesn\'t look like a Gemini API key. Nothing was saved.'); return; }
+  PropertiesService.getScriptProperties().setProperty('GEMINI_KEY', k);
+  ui.alert('Saved. Reopen the app on your phone and the star button next to the mic will appear.');
 }
 
 /* ---------- Entry points ---------- */
