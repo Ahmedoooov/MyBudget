@@ -315,7 +315,7 @@ function geminiParse_(text) {
   if (!key) throw new Error('gemini_off');
   text = String(text || '').trim().slice(0, 500);
   if (!text) throw new Error('Type or say what you spent first.');
-  var model = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || 'gemini-2.5-flash-lite';
+  var model = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || 'gemini-flash-lite-latest';
   var cats = sheet_('Categories').getRange('A2:B100').getDisplayValues().filter(function (r) { return r[0]; });
   var subs = sheet_('Subcategories').getRange('A2:B200').getDisplayValues().filter(function (r) { return r[0] && r[1]; });
   var today = todayISO_();

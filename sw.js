@@ -1,10 +1,10 @@
 /* Keeps the app's own files on the phone so it opens at once, even offline.
  * Sheet data is never handled here: it goes straight to your Apps Script. */
-const VERSION = 'mb-v3';
+const VERSION = 'mb-v4';
 const SHELL = ['./', 'index.html', 'base.css', 'app.css', 'vendor/d3.min.js', 'shim.js', 'data.js', 'ui.js', 'log.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, {cache: 'reload'})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

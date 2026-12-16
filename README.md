@@ -42,7 +42,7 @@ To change the key, run `setup` again and paste the new key into the app.
 2. Menu (⋮) > **Add to Home screen** > **Install**.
 3. Open it from the home screen, paste the web app URL and the access key, tap **Connect**.
 
-   Easier: in Project Settings > Script properties add `APP_URL` = your web app URL, then in the sheet choose Extensions > Macros > Connect phone and scan the QR code it shows in the sheet with your phone camera. The app opens already connected.
+   Easier: in Project Settings > Script properties add `APP_URL` = your web app URL, then in the sheet choose Extensions > Macros > Connect phone. Open the app on your phone, tap **Scan the code** and point it at the QR code. (Scanning with the phone's own camera also works if it opens the link in the same browser the app was installed from.)
 
 ### 4. Optional: log with Gemini
 1. Open Google AI Studio (aistudio.google.com), sign in, open **Get API key**, and **Create API key**.
@@ -55,7 +55,7 @@ To change the key, run `setup` again and paste the new key into the app.
 
 Only the sentence, today's date and your category names go to Gemini. It never writes to the sheet:
 you still tap Save. To use another model, add a script property `GEMINI_MODEL`
-(default `gemini-2.5-flash-lite`). This key is separate from a Google AI Pro subscription.
+(default `gemini-flash-lite-latest`). This key is separate from a Google AI Pro subscription.
 
 ### Updating the script later
 After editing `Code.gs`, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**,

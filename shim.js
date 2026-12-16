@@ -15,16 +15,21 @@
   var cfg = readJSON(CFG_KEY);
   /* One-tap connect: the sheet's "Connect phone" QR opens this page with #u=<web app>&k=<key>.
      The part after # never leaves the phone; it is saved here, then wiped from the address bar. */
-  (function () {
-    var h = location.hash.replace(/^#/, '');
-    if (h.indexOf('u=') < 0 || h.indexOf('k=') < 0) return;
+  /* Reads a "Connect phone" link (…#u=<web app>&k=<key>) and returns {url, key}, or null. */
+  var parseConnectLink = function (text) {
+    var s = String(text || '').trim();
+    var at = s.indexOf('#');
+    var h = at >= 0 ? s.slice(at + 1) : s;
+    if (h.indexOf('u=') < 0 || h.indexOf('k=') < 0) return null;
     var q = {};
-    h.split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
-    if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(q.u || '') && /^[a-f0-9]{24,80}$/i.test(q.k || '')) {
-      cfg = {url: q.u, key: q.k};
-      localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
-      localStorage.removeItem(DATA_KEY);
-    }
+    h.split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) { try { q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } catch (e) { /* ignore */ } } });
+    if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(q.u || '') && /^[a-f0-9]{24,80}$/i.test(q.k || '')) return {url: q.u, key: q.k};
+    return null;
+  };
+  (function () {
+    if (location.hash.indexOf('u=') < 0) return;
+    var c = parseConnectLink(location.hash);
+    if (c) { cfg = c; localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); localStorage.removeItem(DATA_KEY); }
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
   })();
   var cached = readJSON(DATA_KEY);
@@ -175,6 +180,7 @@
     api: {configured: configured, write: write, refresh: fetchAll, raw: function () { return raw; }},
     getConfig: function () { return cfg ? {url: cfg.url, key: cfg.key} : null; },
     setConfig: function (c) { cfg = c; localStorage.setItem(CFG_KEY, JSON.stringify(c)); localStorage.removeItem(DATA_KEY); raw = null; fetchError = ''; invalidate(); return fetchAll(); },
+    parseConnectLink: parseConnectLink,
     lastError: function () { return fetchError; },
     hasData: function () { return !!raw; }
   };
@@ -189,5 +195,8 @@
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { /* ignore */ }); });
+    /* When a new version of the app takes over, reload once so it shows straight away */
+    var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
   }
 })();

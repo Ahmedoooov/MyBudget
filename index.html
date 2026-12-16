@@ -30,14 +30,17 @@
   <section class="ba-card mb-setup" id="setup" hidden>
     <h2>Connect your budget sheet</h2>
     <ol>
-      <li>In your sheet copy, open Extensions, then Apps Script, and paste the MyBudget script.</li>
-      <li>Run <b>setup</b> once and copy the access key it prints.</li>
-      <li>Deploy it as a web app and copy the web app URL.</li>
+      <li>On your computer, open your sheet copy, then <b>Extensions &gt; Macros &gt; Connect phone</b>. A code appears.</li>
+      <li>Tap <b>Scan the code</b> below and point this phone at it.</li>
     </ol>
-    <label class="mb-f"><span>Web app URL</span><input class="mb-in" id="cfg-url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
-    <label class="mb-f"><span>Access key</span><input class="mb-in" id="cfg-key" type="password" autocomplete="off"></label>
+    <button type="button" class="mb-btn mb-btn-primary" id="cfg-scan">Scan the code</button>
+    <div class="mb-scan" id="cfg-scanbox" hidden><video id="cfg-video" playsinline muted></video><button type="button" class="mb-btn mb-btn-ghost" id="cfg-scanstop">Stop scanning</button></div>
     <p class="mb-msg" id="cfg-msg" role="status"></p>
-    <div class="mb-actions"><button type="button" class="mb-btn mb-btn-ghost" id="cfg-cancel">Cancel</button><button type="button" class="mb-btn mb-btn-primary" id="cfg-save">Connect</button></div>
+    <details class="mb-manual"><summary>Type it in instead</summary>
+      <label class="mb-f"><span>Web app URL (or paste the whole Connect phone link)</span><input class="mb-in" id="cfg-url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+      <label class="mb-f"><span>Access key</span><input class="mb-in" id="cfg-key" type="password" autocomplete="off"></label>
+      <div class="mb-actions"><button type="button" class="mb-btn mb-btn-ghost" id="cfg-cancel">Cancel</button><button type="button" class="mb-btn mb-btn-primary" id="cfg-save">Connect</button></div>
+    </details>
     <p class="mb-hint">The URL and key stay on this phone only.</p>
   </section>
 

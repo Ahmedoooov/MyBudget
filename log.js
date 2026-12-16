@@ -359,18 +359,91 @@
   MB.showSetup = showSetup;
   $('open-settings').addEventListener('click', () => { if ($('setup').hidden) showSetup(); else $('setup').hidden = true; });
   $('cfg-cancel').addEventListener('click', () => { $('setup').hidden = true; });
+  async function connectWith(c, m) {
+    m.classList.remove('is-bad');
+    m.textContent = 'Connecting…';
+    await MB.setConfig(c);
+    if (MB.hasData()) { m.textContent = ''; $('setup').hidden = true; toast('Connected to your sheet.'); return true; }
+    m.textContent = MB.lastError() || 'Couldn\'t connect.'; m.classList.add('is-bad');
+    return false;
+  }
   $('cfg-save').addEventListener('click', async () => {
+    const m = $('cfg-msg');
+    const fromLink = MB.parseConnectLink($('cfg-url').value);
+    if (fromLink) { await connectWith(fromLink, m); return; }
     const url = $('cfg-url').value.trim();
     const key = $('cfg-key').value.trim();
-    const m = $('cfg-msg');
     m.classList.remove('is-bad');
     if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { m.textContent = 'Paste the web app URL from Apps Script (it starts with https://script.google.com/).'; m.classList.add('is-bad'); return; }
     if (!key) { m.textContent = 'Paste the access key.'; m.classList.add('is-bad'); return; }
-    m.textContent = 'Connecting…';
-    await MB.setConfig({url, key});
-    if (MB.hasData()) { m.textContent = ''; $('setup').hidden = true; toast('Connected to your sheet.'); }
-    else { m.textContent = MB.lastError() || 'Couldn\'t connect.'; m.classList.add('is-bad'); }
+    await connectWith({url, key}, m);
   });
+  $('cfg-url').addEventListener('input', () => { const c = MB.parseConnectLink($('cfg-url').value); if (c) connectWith(c, $('cfg-msg')); });
+
+  /* Scan the sheet's "Connect phone" code with the camera, inside the app itself */
+  let scanStream = null, scanTimer = 0;
+  const loadJsQR = () => window.jsQR ? Promise.resolve(window.jsQR) : new Promise((ok, bad) => {
+    const s = document.createElement('script'); s.src = 'vendor/jsQR.js'; s.onload = () => ok(window.jsQR); s.onerror = bad; document.head.appendChild(s);
+  });
+  function stopScan() {
+    clearTimeout(scanTimer); scanTimer = 0;
+    if (scanStream) scanStream.getTracks().forEach((t) => t.stop());
+    scanStream = null;
+    $('cfg-video').srcObject = null;
+    $('cfg-scanbox').hidden = true;
+    $('cfg-scan').hidden = false;
+  }
+  async function startScan() {
+    const m = $('cfg-msg');
+    m.classList.remove('is-bad');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { m.textContent = 'This phone can\'t open the camera here. Use "Type it in instead".'; m.classList.add('is-bad'); return; }
+    try {
+      scanStream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}, audio: false});
+    } catch (e) {
+      m.textContent = 'The camera didn\'t open. Allow the camera for this app, then tap Scan the code again.'; m.classList.add('is-bad'); return;
+    }
+    const v = $('cfg-video');
+    v.srcObject = scanStream;
+    $('cfg-scan').hidden = true;
+    $('cfg-scanbox').hidden = false;
+    try { await v.play(); } catch (e) { /* ignore */ }
+    m.textContent = 'Point the camera at the code on your computer.';
+    let detector = null;
+    try { if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) detector = new BarcodeDetector({formats: ['qr_code']}); } catch (e) { detector = null; }
+    let decode = null;
+    if (!detector) { try { decode = await loadJsQR(); } catch (e) { stopScan(); m.textContent = 'The scanner didn\'t load. Check the connection and try again.'; m.classList.add('is-bad'); return; } }
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', {willReadFrequently: true});
+    const tick = async () => {
+      if (!scanStream) return;
+      let text = '';
+      try {
+        if (v.readyState >= 2 && v.videoWidth) {
+          if (detector) {
+            const codes = await detector.detect(v);
+            text = codes.length ? codes[0].rawValue : '';
+          } else {
+            const w = Math.min(v.videoWidth, 800), h = Math.round(v.videoHeight * w / v.videoWidth);
+            canvas.width = w; canvas.height = h;
+            ctx.drawImage(v, 0, 0, w, h);
+            const r = decode(ctx.getImageData(0, 0, w, h).data, w, h, {inversionAttempts: 'dontInvert'});
+            text = r ? r.data : '';
+          }
+        }
+      } catch (e) { text = ''; }
+      if (text) {
+        const c = MB.parseConnectLink(text);
+        if (c) { stopScan(); await connectWith(c, m); return; }
+        m.textContent = 'That code isn\'t the Connect phone code. Open Extensions > Macros > Connect phone in your sheet.';
+      }
+      scanTimer = setTimeout(tick, 250);
+    };
+    tick();
+  }
+  $('cfg-scan').addEventListener('click', startScan);
+  $('cfg-scanstop').addEventListener('click', () => { stopScan(); $('cfg-msg').textContent = ''; });
+  $('cfg-cancel').addEventListener('click', stopScan);
+  $('open-settings').addEventListener('click', () => { if ($('setup').hidden) stopScan(); });
 
   window.MBLog = {openAdd, openEdit, confirmToast, parse};
 })();
