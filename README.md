@@ -43,7 +43,7 @@ To change the key, run `setup` again and paste the new key into the app.
 3. Open it from the home screen, paste the web app URL and the access key, tap **Connect**.
 
 ### 4. Optional: log with Gemini
-1. Open [Google AI Studio](https://aistudio.google.com/apikey), sign in, and **Create API key**.
+1. Open Google AI Studio (aistudio.google.com), sign in, open **Get API key**, and **Create API key**.
    The free tier needs no card. Google says it may use free-tier requests to improve its products.
 2. In the Apps Script editor, **Project Settings > Script properties > Add script property**:
    name `GEMINI_KEY`, value the key. **Save**.
@@ -53,7 +53,7 @@ To change the key, run `setup` again and paste the new key into the app.
 
 Only the sentence, today's date and your category names go to Gemini. It never writes to the sheet:
 you still tap Save. To use another model, add a script property `GEMINI_MODEL`
-(default `gemini-2.5-flash-lite`). A Google AI Pro subscription doesn't cover this: the key is separate.
+(default `gemini-2.5-flash-lite`). This key is separate from a Google AI Pro subscription.
 
 ### Updating the script later
 After editing `Code.gs`, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**,
