@@ -113,10 +113,11 @@ function updateScriptFromGitHub() {
     var r = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + scriptId + path, o);
     var t = r.getContentText();
     if (r.getResponseCode() >= 300) {
-      if (/has not been used|not enabled|SERVICE_DISABLED|PERMISSION_DENIED/.test(t)) {
-        throw new Error('Turn on "Google Apps Script API" at script.google.com/home/usersettings, wait a minute, then try again. Nothing was changed.');
-      }
-      throw new Error('Apps Script API ' + r.getResponseCode() + ': ' + t.slice(0, 300));
+      console.log('Apps Script API ' + method + ' ' + path + ' -> ' + r.getResponseCode() + ': ' + t);
+      var hint = /User has not enabled the Apps Script API/i.test(t)
+        ? 'Turn on "Google Apps Script API" at script.google.com/home/usersettings, wait a few minutes, then try again. '
+        : '';
+      throw new Error(hint + 'Apps Script API ' + r.getResponseCode() + ': ' + t.slice(0, 400));
     }
     return t ? JSON.parse(t) : {};
   };
