@@ -1,0 +1,124 @@
+# Maintenance guide for AI helpers (Gemini, Antigravity, Claude and others)
+
+Read this whole file before changing anything. The owner is not a developer: explain
+each change in plain words, change as little as possible, and say exactly which steps
+he has to do by hand (usually: paste the script, save a new deployment version).
+
+## What this is
+
+A personal budget app. Four parts:
+
+```
+Phone app (this repo, served by GitHub Pages)
+   |  HTTPS POST/GET with an access key
+   v
+Apps Script web app (apps-script/Code.gs, bound to the owner's Google Sheet copy)
+   |  reads/writes cells                 |  UrlFetch, only for sentences and questions
+   v                                     v
+Google Sheet copy (the only database)    Gemini API (model gemini-flash-lite-latest)
+```
+
+- The app has no server of its own and no build step. GitHub Pages serves the files in
+  the root of branch `main` as they are.
+- The sheet is the only place where data lives. The app keeps a cached copy of the last
+  data it read, in the phone's local storage, and the app address and key in local storage.
+- A separate Gemini chat skill ("mybudget-logger") writes to the same sheet directly from
+  the Gemini app. It does not use this code.
+- The owner also has an ORIGINAL budget sheet and a Claude dashboard. They are not part of
+  this repo and must never be touched or linked from here.
+
+## Never do these
+
+- Never put the access key (Script property `TOKEN`), the Gemini API key (`GEMINI_KEY`),
+  the sheet's link or ID, or any budget figure into this repository. The repo is public.
+- Never write to formula cells in the sheet. The script may write only:
+  - `Transactions` columns A:J (ID, Date, Type, Amount, Category, Account, To account,
+    Note, Recurring item, Subcategory);
+  - `Daily budgets` columns A:B (date, budget for the day).
+  Formula areas that must stay untouched: all of `Dashboard`, all of `Calc`,
+  `Accounts` column C, `Recurring` columns H:I, `Settings` B5:B10, `Daily budgets` C:E.
+- Never rename the sheet's tabs or move its columns: the script finds data by tab name
+  and fixed ranges (see `READS` at the top of `apps-script/Code.gs`).
+- Never add triggers or anything that runs on a schedule. The script runs only when the
+  app calls it, or when the owner runs a macro.
+- Never change the web app deployment's address: always save a new VERSION of the
+  existing deployment (steps below), never "New deployment". A new address disconnects the phone.
+- Never send more to Gemini than the code already sends (see the header of `Code.gs`).
+
+## Files
+
+| File | What it does |
+|---|---|
+| `index.html` | The page and its layout |
+| `base.css`, `app.css` | Styles. No purple. Balances stay hidden until the eye icon is tapped |
+| `ui.js`, `data.js` | Draw the dashboard (cards, calendar, charts with D3) from the sheet data |
+| `shim.js` | Talks to the script: loads all data (GET), sends add/update/delete (POST), caches |
+| `log.js` | The + button: voice and text logging, voice edit/remove, questions, tips, the form, setup/QR scan |
+| `sw.js` | Service worker: keeps the app files on the phone so it opens offline |
+| `manifest.webmanifest`, `icons/` | Home-screen install |
+| `vendor/` | d3 7.9.0 and jsQR (with their licences) |
+| `apps-script/Code.gs` | The sheet script (web app + macros) |
+| `apps-script/appsscript.json` | Script settings: time zone Africa/Casablanca, web app access, the two macros |
+| `docs/gemini.md` | Older notes on logging through Gemini in Sheets |
+
+## How the app talks to the script
+
+- `GET <web app URL>?token=<key>` returns everything the dashboard needs (`readAll_`).
+- `POST` with a plain-text JSON body `{token, action, requestId, ...}`:
+  - `add` `{tx}` (optionally `also: [...]` for a linked row such as a card top-up fee),
+    `update` `{id, tx}`, `delete` `{id}`: writes, inside a lock (`writeLocked_`),
+    then `saveDailyBudget_()` fills today's `Daily budgets` row;
+  - `parse` `{text}`: Gemini reads the sentence and returns a filled form; writes nothing;
+  - `log` `{text}`: like `parse`, then writes at once when amount, category and (for expenses)
+    the account are known; for edit/delete it only returns the matching rows and the app
+    asks the owner to confirm;
+  - `ask` `{text}`: answers a question about the money; writes nothing.
+- Every call without the right `token` gets `{ok:false, error:'bad_key'}`.
+- `requestId` makes a repeated add harmless (deduplication).
+
+## Where the secrets live (values are never in the repo)
+
+| Secret | Where it is | How to change it |
+|---|---|---|
+| App access key `TOKEN` | Apps Script > Project Settings > Script properties, and on the phone | Run `setup` in the editor, then in the sheet Extensions > Macros > Connect phone, and scan the QR code with the app |
+| Web app address `APP_URL` | Script properties (used by the Connect phone macro) | Only if the deployment ever changes |
+| Gemini API key `GEMINI_KEY` | Script properties only | Make a key in Google AI Studio (aistudio.google.com > Get API key), then in the sheet Extensions > Macros > Add Gemini key |
+| Gemini model `GEMINI_MODEL` (optional) | Script properties | Default is `gemini-flash-lite-latest` |
+
+## Changing the phone app
+
+1. Edit the files on branch `main` (GitHub's website: open the file, pencil icon, "Commit changes").
+2. Whenever any app file changes, raise `VERSION` in `sw.js` (for example `mb-v8` to `mb-v9`),
+   and add any new file to the `SHELL` list there. Without this, phones keep the old version.
+3. GitHub Pages publishes in about a minute. On the phone, close the app and open it again
+   (twice if needed) to get the new version.
+
+## Changing the sheet script
+
+1. Open the sheet copy > Extensions > Apps Script. The live code is the project file `Code.gs`;
+   keep `apps-script/Code.gs` in this repo the same as the live code.
+2. Edit, then Save (Ctrl+S).
+3. Deploy > Manage deployments > pencil (Edit) > Version: **New version** > Deploy.
+   The address stays the same, so the phone needs nothing.
+4. If Google shows a permission screen, it is because the code now needs a new kind of access.
+   Only the owner can allow it. Avoid changes that need new access unless he asked for them.
+
+## Testing without leaving traces
+
+- Script: add a temporary function in the editor that calls read-only code
+  (for example `Logger.log(JSON.stringify(geminiParse_('45 coffee cash')))` or `readAll_()`),
+  run it, read the Execution log, then delete the function and save. `geminiParse_` writes nothing.
+- App: log a 1 MAD expense with the note `TEST`, check it appears in `Transactions`,
+  then tap Undo (or remove it), and check the last ID in `Transactions` is back to what it was.
+- Never leave a test row in the sheet.
+
+## Budget rules the code relies on
+
+- Dates are dd/mm/yyyy in the Africa/Casablanca time zone.
+- Types: Expense, Income, Transfer. Accounts: Current account, Savings, Cash.
+  A cash withdrawal is a Transfer from Current account to Cash.
+- Every expense has a subcategory from the `Subcategories` tab; categories come from `Categories`.
+- Planned payments put the exact `Recurring` item name in column I (Recurring item).
+- University card: lunches are Restaurants & cafés > Work lunch, Current account; a top-up costs 1%
+  (0.50 MAD on 50), logged as Fees & loans > Top-up fees, added as a linked row by the script.
+- The full set of everyday rules, in plain words, is in the owner's "MyBudget handbook for Gemini".

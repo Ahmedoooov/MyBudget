@@ -1,5 +1,7 @@
 # My Budget
 
+AI helpers (Gemini, Antigravity, Claude): read [AGENTS.md](AGENTS.md) before changing anything.
+
 A small home-screen web app for a personal budget kept in Google Sheets.
 The sheet stays the only database: the app reads it and adds, changes or deletes
 rows in the Transactions tab through a small Apps Script web app bound to the sheet.
