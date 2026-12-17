@@ -1,0 +1,10 @@
+{
+  "name": "mybudget",
+  "private": true,
+  "scripts": {
+    "dev": "node -e \"const h=require('http'),f=require('fs'),p=require('path'),r=process.cwd(),m={'.html':'text/html;charset=utf-8','.css':'text/css;charset=utf-8','.js':'application/javascript;charset=utf-8','.json':'application/json;charset=utf-8','.webmanifest':'application/manifest+json;charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon'};h.createServer((q,s)=>{let u;try{u=decodeURIComponent(new URL(q.url,'http://x').pathname)}catch{s.writeHead(400);return s.end()}if(u.endsWith('/'))u+='index.html';const t=p.resolve(r,'.'+u);if(!t.startsWith(r+p.sep)&&t!==r){s.writeHead(403);return s.end()}f.readFile(t,(e,d)=>{if(e){s.writeHead(404);return s.end('Not found')}s.writeHead(200,{'Content-Type':m[p.extname(t)]||'application/octet-stream','Cache-Control':'no-store'});s.end(d)})}).listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('Static preview running on http://0.0.0.0:'+(process.env.PORT||3000)))\"",
+    "start": "npm run dev",
+    "build": "echo Static site - no build needed",
+    "lint": "node --check shim.js && node --check data.js && node --check ui.js && node --check log.js && node --check sw.js"
+  }
+}
