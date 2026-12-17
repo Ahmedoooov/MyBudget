@@ -89,7 +89,7 @@ function doPost(e) {
   try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (x) { return json_({ok: false, error: 'bad_request'}); }
   if (!checkToken_(body.token)) return json_({ok: false, error: 'bad_key'});
   if (body.action === 'ask') {
-    try { return json_({ok: true, result: {intent: 'question', answer: geminiAnswer_(body.text)}}); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
+    try { return json_({ok: true, result: {intent: 'question', answer: geminiAnswer_(body.text, false, body.history)}}); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
   }
   if (body.action === 'parse') {
     try { return json_({ok: true, result: geminiParse_(body.text)}); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
@@ -534,7 +534,19 @@ function matchPlanned_(tx) {
 }
 
 /* ---------- Questions, answered from the sheet ---------- */
-function geminiAnswer_(text, mustAnswer) {
+/* The last few questions and answers in the app's chat, so a follow-up like "I meant only coffee" makes sense. */
+function historyTurns_(history) {
+  if (!Array.isArray(history)) return [];
+  var out = [];
+  history.slice(-3).forEach(function (h) {
+    var q = String(h && h.q || '').trim().slice(0, 500), a = String(h && h.a || '').trim().slice(0, 800);
+    if (!q || !a) return;
+    out.push({role: 'user', parts: [{text: q}]}, {role: 'model', parts: [{text: a}]});
+  });
+  return out;
+}
+
+function geminiAnswer_(text, mustAnswer, history) {
   var key = geminiKey_();
   if (!key) throw new Error('gemini_off');
   text = String(text || '').trim().slice(0, 500);
@@ -557,6 +569,17 @@ function geminiAnswer_(text, mustAnswer) {
     return [r[0], cellISO_(r[1]), r[2], Math.round(Number(r[3]) * 100) / 100,
       r[4] + (r[9] ? ' > ' + r[9] : ''), r[5] + (r[6] ? ' -> ' + r[6] : ''), String(r[7] || '').slice(0, 80), r[8] || ''].join(' | ');
   }).join('\n');
+  /* Spending by subcategory this cycle, so "how much on coffee" gets the Coffee rows, not the whole category. */
+  var cycleEnd = cellISO_(st[2][0]);
+  var subs = {};
+  rows.forEach(function (r) {
+    var d = cellISO_(r[1]);
+    if (String(r[0]).trim() === '' || r[2] !== 'Expense' || d < cycleStart || (cycleEnd && d > cycleEnd)) return;
+    var k = r[4] + ' > ' + (r[9] || '(no subcategory)');
+    subs[k] = subs[k] || {total: 0, n: 0};
+    subs[k].total += Number(r[3]) || 0; subs[k].n += 1;
+  });
+  var subLines = Object.keys(subs).sort().map(function (k) { return k + ': ' + (Math.round(subs[k].total * 100) / 100) + ' MAD (' + subs[k].n + ' transactions)'; }).join('\n');
   var recurring = sheet_('Recurring').getRange('A2:I100').getDisplayValues().filter(function (r) { return r[0] && r[6] === 'Yes'; })
     .map(function (r) { return r[0] + ' | ' + r[1] + ' | ' + r[2] + ' MAD | ' + r[3] + ' | due ' + r[7] + ' | ' + r[8]; }).join('\n');
   var instruction = [
@@ -565,6 +588,8 @@ function geminiAnswer_(text, mustAnswer) {
     'Today is ' + todayISO_() + '. The budget cycle runs from payday (the 28th) to the 27th: this cycle started ' + cycleStart + ' and ends ' + cellISO_(st[2][0]) + ', ' + st[4][0] + ' days left including today. "This month" means this cycle unless they name a calendar month.',
     'Always reply in English, even when the question is in French or Darija. Answer in 1 to 3 short sentences, plain text with no markdown. Lead with the number they asked for. Round to 2 decimals.',
     'For "can I afford X": start with Yes, Yes but, or No (it fits the cycle but not today\'s budget is Yes but), then say what X would leave for today and for the rest of the cycle, and the new amount per day until payday. If it would put them over, say so plainly and by how much.',
+    'When they name a subcategory or a specific thing (for example coffee, groceries, fuel), answer for that subcategory only, from SPENT BY SUBCATEGORY THIS CYCLE, never with the total of its whole category. If it is not a subcategory, add up only the transactions whose subcategory or note matches it. You may add the whole category total after it in a short clause.',
+    'A short follow-up such as "no, I meant only coffee" corrects the previous question in this conversation: answer the corrected question. A message with no amount is never something to log.',
     'For totals, add up the matching transactions yourself and check them against the category totals when the whole category this cycle is asked. Transfers between their own accounts are not spending.',
     'If the figures below can\'t answer it, say so in one sentence. Never make up a figure.',
     '',
@@ -572,6 +597,7 @@ function geminiAnswer_(text, mustAnswer) {
     'TODAY:', pairs('Calc', 'Q24:R27'),
     'PACE:', pairs('Calc', 'Q5:R21'),
     'SPENT BY CATEGORY THIS CYCLE:', pairs('Calc', 'D5:E40'),
+    'SPENT BY SUBCATEGORY THIS CYCLE (category > subcategory: total):', subLines || '(none)',
     'ACCOUNT BALANCES:', pairs('Calc', 'A18:B20'),
     'SAVINGS GOAL:', pairs('Calc', 'Q31:R44'),
     'PLANNED PAYMENTS (name | type | amount | category | due | status):', recurring || '(none)',
@@ -584,7 +610,7 @@ function geminiAnswer_(text, mustAnswer) {
     muteHttpExceptions: true,
     payload: JSON.stringify({
       systemInstruction: {parts: [{text: instruction}]},
-      contents: [{role: 'user', parts: [{text: text}]}],
+      contents: historyTurns_(history).concat([{role: 'user', parts: [{text: text}]}]),
       generationConfig: {temperature: 0.1, maxOutputTokens: 400}
     })
   });
@@ -600,3 +626,14 @@ function geminiAnswer_(text, mustAnswer) {
   return out.replace(/\*\*/g, '').slice(0, 1200);
 }
 
+
+/* Self-test for questions, run from the editor (Run > testQuestions). It only reads the sheet and asks Gemini; it writes nothing. */
+function testQuestions() {
+  var history = [];
+  ['How much money did I spend on I\'m on coffee this month', 'no no I meant only on coffee',
+    'how much did I spend on coffee this month not on restaurants and cafes on coffee'].forEach(function (q) {
+    var a = geminiAnswer_(q, false, history);
+    Logger.log('Q: ' + q + '\nA: ' + a);
+    history.push({q: q, a: a});
+  });
+}

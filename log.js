@@ -323,7 +323,7 @@
   };
 
   /* ---------- Talk-to-log: say it, Gemini understands it, the sheet gets it ---------- */
-  const T = {pending: null, missing: [], busy: false, rec: null, listening: false, finish: '', done: '', part: '', quiet: 0, blocked: false};
+  const T = {pending: null, missing: [], qa: [], busy: false, rec: null, listening: false, finish: '', done: '', part: '', quiet: 0, blocked: false};
   const chat = $('talk-chat');
   const bub = (who, text, cls) => {
     const b = document.createElement('div');
@@ -558,13 +558,17 @@
   /* Same question test as the sheet script: a question is never logged, even with an older script. */
   const QUESTION_RX = /^(how|what|when|where|which|who|why|can i|could i|do i|did i|am i|is there|are there|will i|should i|have i|combien|est-ce|est ce|quand|quel|quelle|qu'est|pourquoi|ai-je|puis-je|je peux|wach|wash|ch7al|chhal|sh7al|chno|chnou|imta|fin|kifach|3lach)\b|\?\s*$/i;
   const CHANGE_RX = /(remove|delete|cancel|undo|erase|wrong|mistake|actually|change|edit|correct|fix|instead|should be|supprim|annul|efface|enl[eè]v|modifi|corrig|en fait|plut[oô]t|au lieu|tromp)/i;
+  /* A figure in digits or words. Without one there is nothing to log, so the sentence is treated as a question. */
+  const AMOUNT_RX = /\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|un|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|vingt|trente|quarante|cinquante|soixante|cent|mille|wa7ed|jouj|tlata|reb3a|khamsa|setta|sb3a|tmanya|tes3a|3achra|3echrin|khamsin|mya|alf)\b/i;
+  const hasAmount = (text) => AMOUNT_RX.test(text);
   const logIt = async (text) => {
     const w = bub('app', 'Working on it…', 'is-wait');
     talkBusy(true);
     try {
-      const isQ = QUESTION_RX.test(text) && !CHANGE_RX.test(text);
+      const change = CHANGE_RX.test(text) && !/\b(meant|mean|only|not on)\b/i.test(text);
+      const isQ = !change && (QUESTION_RX.test(text) || !hasAmount(text));
       let r;
-      try { r = await MB.api.write(isQ ? 'ask' : 'log', {text}); }
+      try { r = await MB.api.write(isQ ? 'ask' : 'log', isQ ? {text, history: T.qa.slice(-3)} : {text}); }
       catch (e) {
         if (isQ && String(e && e.message) === 'unknown_action') {
           w.className = 'mb-bub is-app is-bad';
@@ -575,7 +579,13 @@
       }
       w.remove();
       if (r.intent === 'question') {
+        if (/^LOG\.?$/i.test(String(r.answer || '').trim())) {
+          bub('app', 'Tell me the amount too, for example "20 dirhams coffee cash".');
+          $('talk-hint').textContent = 'Tap the mic and say it with the amount.';
+          return;
+        }
         bub('app', r.answer || 'I couldn\'t find an answer to that.');
+        if (r.answer) { T.qa.push({q: text, a: r.answer}); T.qa = T.qa.slice(-3); }
         $('talk-hint').textContent = 'Ask another question, or tap the mic to log something.';
         return;
       }
@@ -598,7 +608,11 @@
   const sendTalk = (text) => {
     text = String(text || '').trim();
     if (!text || T.busy) return;
-    if (T.pending && T.missing.length) { answer(text); return; }
+    if (T.pending && T.missing.length) {
+      /* A question, or no figure when the amount is what's missing: drop the half-finished log and answer it instead. */
+      if (QUESTION_RX.test(text) || (T.missing[0] === 'amount' && !hasAmount(text))) { T.pending = null; T.missing = []; }
+      else { answer(text); return; }
+    }
     bub('me', text);
     logIt(text);
   };
@@ -681,7 +695,7 @@
     const r = MB.api.raw();
     if (r && !geminiOn()) { openAdd(); return; }
     chat.replaceChildren();
-    T.pending = null; T.missing = []; talkBusy(false);
+    T.pending = null; T.missing = []; T.qa = []; talkBusy(false);
     bub('app', 'What did you spend or receive?');
     $('talk-hint').textContent = 'Say it, for example "50 dirhams groceries cash". To fix one, say "remove the last one".';
     $('talk-text').value = '';
