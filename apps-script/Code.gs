@@ -103,15 +103,15 @@ function getNewestScript() {
   var editor = 'https://script.google.com/home/projects/' + ScriptApp.getScriptId() + '/edit';
   var html =
     '<style>body{font-family:Arial,sans-serif;font-size:14px;color:#1f2a44;margin:0}' +
-    'ol{padding-left:20px;margin:8px 0}li{margin:5px 0}b{color:#0b2a5b}' +
+    '*{box-sizing:border-box}.s{margin:7px 0}b{color:#0b2a5b}' +
     'button,a.btn{background:#0b2a5b;color:#fff;border:0;border-radius:6px;padding:9px 14px;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}' +
-    '#ok{color:#1b7f3b;font-weight:bold;margin-left:8px}textarea{width:100%;height:60px;font-size:11px;margin-top:8px}' +
+    '#ok{color:#1b7f3b;font-weight:bold;margin-left:8px}textarea{width:100%;height:60px;font-size:11px;margin-top:8px;resize:none}' +
     '.note{color:#5a6478;font-size:12px}</style>' +
     '<p>Newest change on GitHub' + (dated ? ' (' + dated + ')' : '') + ':<br><b>' + msg + '</b></p>' +
     '<p><button id="copy">1. Copy script</button><span id="ok"></span></p>' +
-    '<ol start="2"><li><a class="btn" href="' + editor + '" target="_blank">2. Open the script editor</a></li>' +
-    '<li>Click <b>Code.gs</b> on the left, press <b>Ctrl+A</b>, then <b>Ctrl+V</b>, then <b>Ctrl+S</b>.</li>' +
-    '<li><b>Deploy</b> &gt; <b>Manage deployments</b> &gt; pencil icon &gt; Version: <b>New version</b> &gt; <b>Deploy</b>.</li></ol>' +
+    '<p><a class="btn" href="' + editor + '" target="_blank">2. Open the script editor</a></p>' +
+    '<p class="s">3. Click <b>Code.gs</b> on the left, press <b>Ctrl+A</b>, then <b>Ctrl+V</b>, then <b>Ctrl+S</b>.</p>' +
+    '<p class="s">4. <b>Deploy</b> &gt; <b>Manage deployments</b> &gt; pencil icon &gt; Version: <b>New version</b> &gt; <b>Deploy</b>.</p>' +
     '<p class="note">Never choose "New deployment": that would give the app a new address. ' +
     'To go back, pick an older version in the same Manage deployments box.</p>' +
     '<textarea id="t" readonly></textarea>' +
