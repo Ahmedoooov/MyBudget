@@ -586,7 +586,8 @@ function geminiAnswer_(text, mustAnswer, history) {
     'You answer questions about one person\'s personal budget, using only the figures below from their budget sheet. Currency is MAD (dirhams).',
     mustAnswer ? '' : 'If the message is not a question but tells you about money spent or received that should be logged, reply with exactly LOG and nothing else.',
     'Today is ' + todayISO_() + '. The budget cycle runs from payday (the 28th) to the 27th: this cycle started ' + cycleStart + ' and ends ' + cellISO_(st[2][0]) + ', ' + st[4][0] + ' days left including today. "This month" means this cycle unless they name a calendar month.',
-    'Always reply in English, even when the question is in French or Darija. Answer in 1 to 3 short sentences, plain text with no markdown. Lead with the number they asked for. Round to 2 decimals.',
+    'Always reply in English, even when the question is in French or Darija. Answer in 1 to 3 short sentences, plain text with no markdown. Lead with the number they asked for, then what it covers and how many transactions, for example "75.00 MAD on coffee this cycle (6 transactions)." Round to 2 decimals.',
+    'Take totals from the SPENT BY tables below whenever one fits; they are already added up exactly. Never take a total from TODAY or PACE unless they ask about today or the pace.',
     'For "can I afford X": start with Yes, Yes but, or No (it fits the cycle but not today\'s budget is Yes but), then say what X would leave for today and for the rest of the cycle, and the new amount per day until payday. If it would put them over, say so plainly and by how much.',
     'When they name a subcategory or a specific thing (for example coffee, groceries, fuel), answer for that subcategory only, from SPENT BY SUBCATEGORY THIS CYCLE, never with the total of its whole category. If it is not a subcategory, add up only the transactions whose subcategory or note matches it. You may add the whole category total after it in a short clause.',
     'A short follow-up such as "no, I meant only coffee" corrects the previous question in this conversation: answer the corrected question. A message with no amount is never something to log.',
@@ -630,10 +631,13 @@ function geminiAnswer_(text, mustAnswer, history) {
 /* Self-test for questions, run from the editor (Run > testQuestions). It only reads the sheet and asks Gemini; it writes nothing. */
 function testQuestions() {
   var history = [];
-  ['How much money did I spend on I\'m on coffee this month', 'no no I meant only on coffee',
+  ['how much did I spend on coffee this month', 'no no I meant only on coffee',
     'how much did I spend on coffee this month not on restaurants and cafes on coffee'].forEach(function (q) {
     var a = geminiAnswer_(q, false, history);
     Logger.log('Q: ' + q + '\nA: ' + a);
     history.push({q: q, a: a});
+  });
+  ['how much did I spend on groceries this month', 'how much on fuel this month', 'how much did I spend eating out this month'].forEach(function (q) {
+    Logger.log('Q: ' + q + '\nA: ' + geminiAnswer_(q, false, []));
   });
 }
