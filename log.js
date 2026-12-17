@@ -604,6 +604,7 @@
         : m === 'unknown_action' ? 'The sheet script needs updating before voice logging works. Use the form for now.'
         : m;
       fallback(w, text);
+      MB.api.refresh();
     } finally { talkBusy(false); }
   };
   /* ---------- Chat mode (Settings switch): Gemini keeps the whole conversation and works the sheet through the script ---------- */
@@ -651,6 +652,7 @@
         : m === 'unknown_action' ? 'Chat mode needs the newest sheet script. Turn it off in Settings for now.'
         : m;
       fallback(w, text);
+      MB.api.refresh();
     } finally { talkBusy(false); }
   };
 
@@ -724,8 +726,112 @@
     };
     r.start();
   };
+  /* Gemini listens: the app records the voice itself (16 kHz WAV), the sheet script sends it to Gemini,
+     and the words come back in English. The phone's own speech typing stays as the fallback. */
+  const A = {on: false, off: false, ctx: null, stream: null, src: null, node: null, chunks: [], len: 0, rate: 16000, peak: 0, t0: 0, timer: null, last: null};
+  const MAX_SEC = 90;
+  const scriptHears = () => { const r = MB.api.raw(); return !!(r && r.features && r.features.some((x) => x[0] === 'hear')); };
+  const canRecord = () => !A.off && scriptHears() && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
+  const recTick = () => {
+    const sec = Math.floor((Date.now() - A.t0) / 1000);
+    $('talk-hint').textContent = `Listening… ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}. Take your time, then tap the mic.`;
+  };
+  const toWav = () => {
+    const out = 16000, ratio = A.rate / out, n = Math.floor(A.len / ratio);
+    const all = new Float32Array(A.len);
+    let o = 0;
+    A.chunks.forEach((c) => { all.set(c, o); o += c.length; });
+    const gain = A.peak > 0.02 && A.peak < 0.6 ? 0.85 / A.peak : 1;
+    const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (at, str) => { for (let i = 0; i < str.length; i++) v.setUint8(at + i, str.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, out, true); v.setUint32(28, out * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor(i * ratio), b = Math.min(A.len, Math.max(a + 1, Math.floor((i + 1) * ratio)));
+      let x = 0;
+      for (let k = a; k < b; k++) x += all[k];
+      x = Math.max(-1, Math.min(1, (x / (b - a)) * gain));
+      v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+    }
+    const u = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(bin);
+  };
+  const recStop = (how) => {
+    if (!A.on) return;
+    A.on = false;
+    clearInterval(A.timer);
+    try { A.src.disconnect(); A.node.disconnect(); } catch (e) { /* ignore */ }
+    try { A.stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ignore */ }
+    try { A.ctx.close(); } catch (e) { /* ignore */ }
+    setLive(false);
+    if (how !== 'send' || $('talk-sheet').hidden) { A.chunks = []; $('talk-hint').textContent = 'Tap the mic and say it.'; return; }
+    if (A.len / A.rate < 0.7 || A.peak < 0.01) { A.chunks = []; $('talk-hint').textContent = 'I didn\'t hear anything. Tap the mic and try again.'; return; }
+    A.last = toWav();
+    A.chunks = [];
+    hear(A.last);
+  };
+  const hear = async (audio) => {
+    const w = bub('app', 'Listening back to what you said…', 'is-wait');
+    talkBusy(true);
+    let text = '';
+    try {
+      const r = await MB.api.write('hear', {audio, mime: 'audio/wav'});
+      text = String(r.text || '').trim();
+      w.remove();
+    } catch (e) {
+      const m = String(e && e.message || '');
+      if (m === 'unknown_action') {
+        A.off = true; w.remove();
+        $('talk-hint').textContent = 'The sheet script needs its update before Gemini can listen. Tap the mic to use the phone\'s speech typing for now.';
+        return;
+      }
+      w.className = 'mb-bub is-app is-bad';
+      w.textContent = m === 'gemini_off' ? 'Gemini isn\'t set up in the sheet yet, so type it or use the form.' : m;
+      acts(w, [['Try again', () => { w.remove(); hear(audio); }], ['Use the form', () => { closeTalk(); openAdd(); }]]);
+      return;
+    } finally { talkBusy(false); }
+    if (!text) { $('talk-hint').textContent = 'I couldn\'t make out any words. Tap the mic and try again, or type it.'; return; }
+    const typed = $('talk-text').value.trim();
+    $('talk-text').value = '';
+    sendTalk(typed ? typed + ' ' + text : text);
+  };
+  const recStart = async () => {
+    A.on = true; A.chunks = []; A.len = 0; A.peak = 0;
+    setLive(true);
+    $('talk-hint').textContent = 'Starting the mic…';
+    try {
+      A.stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+    } catch (e) {
+      A.on = false; setLive(false);
+      if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) { $('talk-hint').textContent = 'Allow the microphone for this app, then tap the mic again.'; return; }
+      A.off = true; startTalkMic(); return;
+    }
+    if (!A.on) { A.stream.getTracks().forEach((t) => t.stop()); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { A.ctx = new AC({sampleRate: 16000}); } catch (e) { A.ctx = new AC(); }
+    A.rate = A.ctx.sampleRate;
+    A.src = A.ctx.createMediaStreamSource(A.stream);
+    A.node = A.ctx.createScriptProcessor(4096, 1, 1);
+    A.node.onaudioprocess = (ev) => {
+      if (!A.on) return;
+      const d = new Float32Array(ev.inputBuffer.getChannelData(0));
+      for (let i = 0; i < d.length; i++) { const x = Math.abs(d[i]); if (x > A.peak) A.peak = x; }
+      A.chunks.push(d); A.len += d.length;
+      if (A.len / A.rate > MAX_SEC) recStop('send');
+    };
+    A.src.connect(A.node); A.node.connect(A.ctx.destination);
+    if (A.ctx.state === 'suspended') { try { await A.ctx.resume(); } catch (e) { /* ignore */ } }
+    A.t0 = Date.now(); recTick();
+    A.timer = setInterval(recTick, 1000);
+  };
   const startTalkMic = () => {
     if (T.busy) return;
+    if (A.on) { recStop('send'); return; }
+    if (!T.listening && canRecord()) { recStart(); return; }
     if (!SR) { $('talk-hint').textContent = 'Voice isn\'t available here. Type it, or use the keyboard\'s mic.'; $('talk-text').focus(); return; }
     if (T.listening) { stopTalkMic('send'); return; }
     T.listening = true; T.finish = ''; T.blocked = false; T.quiet = 0;
@@ -735,6 +841,7 @@
     try { listenOnce(); } catch (e) { T.rec = null; T.listening = false; finishTalk(); }
   };
   const closeTalk = () => {
+    recStop('cancel');
     stopTalkMic('cancel');
     $('talk-text').value = '';
     $('talk-sheet').hidden = true;
@@ -762,8 +869,8 @@
   $('talk-mic').addEventListener('click', startTalkMic);
   $('talk-close').addEventListener('click', closeTalk);
   $('talk-sheet').addEventListener('click', (ev) => { if (ev.target === $('talk-sheet')) closeTalk(); });
-  $('talk-form').addEventListener('submit', (ev) => { ev.preventDefault(); if (T.listening) { stopTalkMic('send'); return; } const v = $('talk-text').value; $('talk-text').value = ''; sendTalk(v); });
-  $('talk-cancel').addEventListener('click', () => stopTalkMic('cancel'));
+  $('talk-form').addEventListener('submit', (ev) => { ev.preventDefault(); if (A.on) { recStop('send'); return; } if (T.listening) { stopTalkMic('send'); return; } const v = $('talk-text').value; $('talk-text').value = ''; sendTalk(v); });
+  $('talk-cancel').addEventListener('click', () => { if (A.on) recStop('cancel'); else stopTalkMic('cancel'); });
   $('talk-form-open').addEventListener('click', () => { closeTalk(); openAdd(); });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('talk-sheet').hidden) closeTalk(); });
 

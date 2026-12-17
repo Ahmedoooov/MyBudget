@@ -55,7 +55,7 @@ Google Sheet copy (the only database)    Gemini API (model gemini-flash-lite-lat
 | `base.css`, `app.css` | Styles. No purple. Balances stay hidden until the eye icon is tapped |
 | `ui.js`, `data.js` | Draw the dashboard (cards, calendar, charts with D3) from the sheet data |
 | `shim.js` | Talks to the script: loads all data (GET), sends add/update/delete (POST), caches |
-| `log.js` | The + button: voice and text logging, voice edit/remove, questions, tips, the form, setup/QR scan |
+| `log.js` | The + button: voice and text logging (the app records 16 kHz WAV and the script's `hear` action has Gemini write it down in English; the phone's speech typing is only the fallback), voice edit/remove, questions, tips, the form, setup/QR scan |
 | `sw.js` | Service worker: keeps the app files on the phone so it opens offline |
 | `manifest.webmanifest`, `icons/` | Home-screen install |
 | `vendor/` | d3 7.9.0 and jsQR (with their licences) |
@@ -166,3 +166,7 @@ Notes:
 - University card: lunches are Restaurants & cafés > Work lunch, Current account; a top-up costs 1%
   (0.50 MAD on 50), logged as Fees & loans > Top-up fees, added as a linked row by the script.
 - The full set of everyday rules, in plain words, is in the owner's "MyBudget handbook for Gemini".
+
+## Gemini calls
+- Every call goes through `geminiFetch_` in Code.gs: it retries 429/500/503/504 with short waits, then tries the backup models in `GEMINI_BACKUPS`. Don't call the Gemini URL anywhere else.
+- Actions that ask Gemini (`ask`, `chat`, `parse`, `log`, `hear`) run once per `requestId` through `once_`: the phone resends a request when an answer gets lost, and the repeat must get the first answer, never save twice.
