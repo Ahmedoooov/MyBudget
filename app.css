@@ -327,3 +327,6 @@ button.ba-daycell { cursor: pointer; }
   .ba-hero { box-shadow: none; }
 }
 .mb-chatswitch { margin: 0 0 16px; }
+
+.mb-ver { margin-top: 14px !important; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.mb-bub.is-list { white-space: pre-line; }

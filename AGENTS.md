@@ -170,3 +170,7 @@ Notes:
 ## Gemini calls
 - Every call goes through `geminiFetch_` in Code.gs: it retries 429/500/503/504 with short waits, then tries the backup models in `GEMINI_BACKUPS`. Don't call the Gemini URL anywhere else.
 - Actions that ask Gemini (`ask`, `chat`, `parse`, `log`, `hear`) run once per `requestId` through `once_`: the phone resends a request when an answer gets lost, and the repeat must get the first answer, never save twice.
+
+## Prices in one message
+- geminiParse_ returns items; the script adds them up itself and also counts every number said with dirhams (or DH, MAD, grams, g). With `canConfirm`, a list of prices goes back as `missing: ['confirm']` and the app shows each item and the total before saving.
+- The app checks for a new version each time it comes back on screen and reloads once the talk and form sheets are closed.

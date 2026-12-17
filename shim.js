@@ -194,9 +194,23 @@
   setInterval(syncNote, 30000);
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { /* ignore */ }); });
-    /* When a new version of the app takes over, reload once so it shows straight away */
+    var reg = null;
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then(function (r) { reg = r; r.update().catch(function () { /* offline */ }); }).catch(function () { /* ignore */ });
+    });
+    /* Look for a new version every time the app comes back on screen, not only when it is opened fresh. */
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && reg) reg.update().catch(function () { /* offline */ }); });
+    /* When a new version takes over, reload once so it shows straight away, but never in the middle of logging. */
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+    var inUse = function () {
+      var t = document.getElementById('talk-sheet'), f = document.getElementById('log-sheet');
+      return (t && !t.hidden) || (f && !f.hidden);
+    };
+    var reloadWhenFree = function () {
+      if (reloaded) return;
+      if (inUse()) { setTimeout(reloadWhenFree, 1500); return; }
+      reloaded = true; location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadController) reloadWhenFree(); });
   }
 })();

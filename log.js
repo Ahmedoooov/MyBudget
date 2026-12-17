@@ -504,8 +504,30 @@
     amount: 'How much was it?',
     category: 'Which category?'
   };
+  /* Several prices in one message: show each item and the total, and save only after a tap. */
+  const listText = (tx) => {
+    const items = Array.isArray(tx.items) ? tx.items : [];
+    const lines = items.map((i) => `• ${i.name || 'Item'}: ${money(i.amount)}`);
+    const cat = tx.category ? tx.category + (tx.subcategory ? ' › ' + tx.subcategory : '') : '';
+    const head = items.length ? 'Here\'s what I got:\n' + lines.join('\n') + '\n' : '';
+    const heard = tx.heardTotal && Math.abs(tx.heardTotal - tx.amount) > 0.001 ? `\nBut the prices I heard add up to ${money(tx.heardTotal)} MAD.` : '';
+    return `${head}Total: ${money(tx.amount)} MAD${cat ? ', ' + cat : ''}, ${tx.account}.${heard}\nSave it?`;
+  };
+  const cancelTalk = () => { T.pending = null; T.missing = []; T.also = []; bub('app', 'Nothing saved.'); $('talk-hint').textContent = 'Tap the mic and say it.'; };
   const askNext = () => {
     const field = T.missing[0];
+    if (field === 'confirm') {
+      const c = bub('app', listText(T.pending), 'is-list');
+      const ht = T.pending.heardTotal && Math.abs(T.pending.heardTotal - T.pending.amount) > 0.001 ? T.pending.heardTotal : 0;
+      acts(c, [
+        ['Save it', () => { if (T.missing[0] !== 'confirm') return; bub('me', 'Save it'); T.missing.shift(); saveTalk(); }]
+      ].concat(ht ? [[`Save ${money(ht)} instead`, () => { if (T.missing[0] !== 'confirm') return; bub('me', `Save ${money(ht)}`); T.pending.amount = ht; T.missing.shift(); saveTalk(); }]] : []).concat([
+        ['Change amount', () => { if (T.missing[0] !== 'confirm') return; bub('me', 'Change amount'); T.pending.amount = 0; T.missing = ['amount', 'confirm']; delete T.pending.items; delete T.pending.heardTotal; askNext(); }],
+        ['Cancel', () => { if (T.missing[0] !== 'confirm') return; bub('me', 'Cancel'); cancelTalk(); }]
+      ]));
+      $('talk-hint').textContent = 'Tap Save it, or say the right total.';
+      return;
+    }
     const b = bub('app', ASK[field]);
     if (field === 'account') acts(b, ACCS.map((a) => [a, () => answer(a)]));
     if (field === 'category') {
@@ -528,6 +550,11 @@
     } else if (field === 'amount') {
       const p = parse(text);
       if (p.amount > 0) { tx.amount = p.amount; ok = true; }
+    } else if (field === 'confirm') {
+      if (/\b(no|cancel|stop|annule|la|non)\b/.test(t)) { cancelTalk(); return; }
+      const p = parse(text);
+      if (p.amount > 0) { tx.amount = p.amount; delete tx.items; delete tx.heardTotal; ok = true; }
+      else if (/\b(yes|yeah|yep|ok|okay|save|sure|correct|right|oui|iyeh|ah|wakha)\b/.test(t)) ok = true;
     } else if (field === 'category') {
       const want = tx.type === 'Income' ? 'Income' : 'Expense';
       const cats = catList().filter((c) => c.type === want);
@@ -543,7 +570,7 @@
   };
   const saveTalk = async () => {
     const tx = Object.assign({}, T.pending);
-    delete tx.accountSaid;
+    delete tx.accountSaid; delete tx.items; delete tx.heardTotal;
     const also = (T.also || []).map((a) => { const c = Object.assign({}, a); delete c.accountSaid; return c; });
     T.pending = null; T.also = [];
     const w = bub('app', 'Saving to your sheet…', 'is-wait');
@@ -569,7 +596,7 @@
       const change = CHANGE_RX.test(text) && !/\b(meant|mean|only|not on)\b/i.test(text);
       const isQ = !change && (QUESTION_RX.test(text) || !hasAmount(text));
       let r;
-      try { r = await MB.api.write(isQ ? 'ask' : 'log', isQ ? {text, history: T.qa.slice(-3)} : {text}); }
+      try { r = await MB.api.write(isQ ? 'ask' : 'log', isQ ? {text, history: T.qa.slice(-3)} : {text, canConfirm: 1}); }
       catch (e) {
         if (isQ && String(e && e.message) === 'unknown_action') {
           w.className = 'mb-bub is-app is-bad';
@@ -730,8 +757,8 @@
      and the words come back in English. The phone's own speech typing stays as the fallback. */
   const A = {on: false, off: false, ctx: null, stream: null, src: null, node: null, chunks: [], len: 0, rate: 16000, peak: 0, t0: 0, timer: null, last: null};
   const MAX_SEC = 90;
-  const scriptHears = () => { const r = MB.api.raw(); return !!(r && r.features && r.features.some((x) => x[0] === 'hear')); };
-  const canRecord = () => !A.off && scriptHears() && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
+  /* Gemini listening is always tried first; an older sheet script answers unknown_action and the phone's speech typing takes over. */
+  const canRecord = () => !A.off && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
   const recTick = () => {
     const sec = Math.floor((Date.now() - A.t0) / 1000);
     $('talk-hint').textContent = `Listening… ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}. Take your time, then tap the mic.`;
