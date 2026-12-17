@@ -2,13 +2,6 @@
   "timeZone": "Africa/Casablanca",
   "exceptionLogging": "STACKDRIVER",
   "runtimeVersion": "V8",
-  "oauthScopes": [
-    "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/script.external_request",
-    "https://www.googleapis.com/auth/script.container.ui",
-    "https://www.googleapis.com/auth/script.projects",
-    "https://www.googleapis.com/auth/script.deployments"
-  ],
   "webapp": {
     "executeAs": "USER_DEPLOYING",
     "access": "ANYONE_ANONYMOUS"
@@ -24,8 +17,8 @@
         "functionName": "addGeminiKey"
       },
       {
-        "menuName": "Update script from GitHub",
-        "functionName": "updateScriptFromGitHub"
+        "menuName": "Get newest script from GitHub",
+        "functionName": "getNewestScript"
       }
     ]
   }

@@ -5,8 +5,8 @@
  * (Extensions > Apps Script). It runs only when the app calls it:
  * no triggers, nothing scheduled, nothing in the background.
  *
- * Updates: after a change is pushed to GitHub, use Extensions > Macros > Update script from GitHub
- * in the sheet. It copies this file from GitHub and saves a new version of the same deployment.
+ * Updates: after a change is pushed to GitHub, use Extensions > Macros > Get newest script from GitHub
+ * in the sheet. It shows this file from GitHub with a Copy button and the steps to save a new version.
  *
  * Setup: run setup() once from the editor, copy the access key it prints,
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).
@@ -78,102 +78,51 @@ function addGeminiKey() {
   ui.alert('Saved. Reopen the app on your phone and the star button next to the mic will appear.');
 }
 
-/* Update script from GitHub: Extensions > Macros > Update script from GitHub.
-   Copies apps-script/Code.gs and apps-script/appsscript.json from the main branch of the public
-   repo into this script, keeps this script's web app settings, then saves a new VERSION of the
-   same deployment, so the phone stays connected. Script properties (keys) are not touched.
-   Uses the owner's own sign-in while he runs it; no key is stored. Needs the switch
-   "Google Apps Script API" on at script.google.com/home/usersettings. */
+/* Get newest script from GitHub: Extensions > Macros > Get newest script from GitHub.
+   Shows the newest apps-script/Code.gs from the main branch of the public repo with a Copy
+   button and the steps to paste it here and save a new VERSION of the same deployment.
+   It changes nothing by itself. (Google doesn't let a sheet script replace its own code.) */
 var REPO = 'Ahmedoooov/MyBudget';
-function updateScriptFromGitHub() {
+function getNewestScript() {
   var ui = SpreadsheetApp.getUi();
-  var props = PropertiesService.getScriptProperties();
-  var url = props.getProperty('APP_URL') || ScriptApp.getService().getUrl() || '';
-  var m = /\/macros\/s\/([A-Za-z0-9_-]+)\/exec$/.exec(url);
-  if (!m) { ui.alert('Couldn\'t find the web app address (Script property APP_URL). Nothing was changed.'); return; }
-  var deploymentId = m[1], scriptId = ScriptApp.getScriptId();
   var gh = function (u) {
     var r = UrlFetchApp.fetch(u, { muteHttpExceptions: true, headers: { 'User-Agent': 'MyBudget-script' } });
-    if (r.getResponseCode() !== 200) throw new Error('GitHub answered ' + r.getResponseCode() + ' for ' + u);
+    if (r.getResponseCode() !== 200) throw new Error('GitHub answered ' + r.getResponseCode() + '. Try again in a minute.');
     return r.getContentText();
   };
-  // Newest commit on main. The commits feed isn't rate limited like GitHub's API,
-  // which often refuses Google's shared servers.
-  var sha = '', msg = '';
-  try {
-    var feed = gh('https://github.com/' + REPO + '/commits/main.atom');
-    var entry = feed.split('<entry>')[1] || '';
-    sha = ((/Commit\/([0-9a-f]{40})/.exec(entry)) || [])[1] || '';
-    msg = (((/<title>([\s\S]*?)<\/title>/.exec(entry)) || [])[1] || '').trim()
-      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  } catch (e) { console.log('Commits feed: ' + e.message); }
-  if (!sha) {
-    var commit = JSON.parse(gh('https://api.github.com/repos/' + REPO + '/commits/main'));
-    sha = commit.sha; msg = String((commit.commit && commit.commit.message) || '').split('\n')[0];
-  }
-  var raw = 'https://raw.githubusercontent.com/' + REPO + '/' + sha + '/apps-script/';
-  var code = gh(raw + 'Code.gs');
-  var manifest = JSON.parse(gh(raw + 'appsscript.json'));
-  if (code.indexOf('function doPost') < 0 || code.indexOf('function updateScriptFromGitHub') < 0) {
-    ui.alert('The script on GitHub looks incomplete (it would remove the app or this button). Nothing was changed.');
-    return;
-  }
-  var api = function (method, path, payload) {
-    var o = { method: method, muteHttpExceptions: true, contentType: 'application/json',
-      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } };
-    if (payload) o.payload = JSON.stringify(payload);
-    var r = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + scriptId + path, o);
-    var t = r.getContentText();
-    if (r.getResponseCode() >= 300) {
-      console.log('Apps Script API ' + method + ' ' + path + ' -> ' + r.getResponseCode() + ': ' + t);
-      var hint = /User has not enabled the Apps Script API/i.test(t)
-        ? 'Turn on "Google Apps Script API" at script.google.com/home/usersettings, wait a few minutes, then try again. '
-        : '';
-      throw new Error(hint + 'Apps Script API ' + r.getResponseCode() + ': ' + t.slice(0, 400));
-    }
-    return t ? JSON.parse(t) : {};
-  };
-  var current = api('get', '/content').files || [];
-  var oldCode = '', oldManifest = null;
-  current.forEach(function (f) {
-    if (f.name === 'Code' && f.type === 'SERVER_JS') oldCode = f.source;
-    if (f.name === 'appsscript' && f.type === 'JSON') oldManifest = JSON.parse(f.source);
-  });
-  if (oldManifest && oldManifest.webapp) manifest.webapp = oldManifest.webapp;
-  var newManifest = JSON.stringify(manifest, null, 2);
-  var dep = api('get', '/deployments/' + deploymentId);
-  var oldVersion = dep.deploymentConfig && dep.deploymentConfig.versionNumber;
-  var same = function (files) {
-    var c = '', j = null;
-    (files || []).forEach(function (f) {
-      if (f.name === 'Code' && f.type === 'SERVER_JS') c = f.source;
-      if (f.name === 'appsscript' && f.type === 'JSON') j = JSON.parse(f.source);
-    });
-    return c === code && j && JSON.stringify(j) === JSON.stringify(manifest);
-  };
-  var editorSame = same(current);
-  if (editorSame && oldVersion && same(api('get', '/content?versionNumber=' + oldVersion).files)) {
-    ui.alert('Already up to date', 'The script already matches GitHub (' + sha.slice(0, 7) + '). Live version: ' + oldVersion + '.', ui.ButtonSet.OK);
-    return;
-  }
-  var ok = ui.alert('Update the sheet script?',
-    'Latest change on GitHub: "' + msg + '" (' + sha.slice(0, 7) + ').\n\n' +
-    'This replaces the script with the GitHub copy and saves it as a new version on the same address. ' +
-    'Your keys stay as they are. The live version now is ' + oldVersion + ', so you can go back to it in ' +
-    'Deploy > Manage deployments if needed.', ui.ButtonSet.OK_CANCEL);
-  if (ok !== ui.Button.OK) return;
-  var files = current.filter(function (f) { return !(f.name === 'Code' && f.type === 'SERVER_JS') && !(f.name === 'appsscript' && f.type === 'JSON'); })
-    .map(function (f) { return { name: f.name, type: f.type, source: f.source }; });
-  files.unshift({ name: 'Code', type: 'SERVER_JS', source: code });
-  files.unshift({ name: 'appsscript', type: 'JSON', source: newManifest });
-  if (!editorSame) api('put', '/content', { files: files });
-  var v = api('post', '/versions', { description: 'From GitHub ' + sha.slice(0, 7) + ': ' + msg.slice(0, 80) });
-  api('put', '/deployments/' + deploymentId, { deploymentConfig: {
-    scriptId: scriptId, versionNumber: v.versionNumber, manifestFileName: 'appsscript',
-    description: 'From GitHub ' + sha.slice(0, 7) } });
-  ui.alert('Script updated', 'Now on version ' + v.versionNumber + ' (was ' + oldVersion + '), same address. ' +
-    'Reload this sheet to see any new menu items. If something looks wrong, go back to version ' + oldVersion +
-    ' in Deploy > Manage deployments > pencil > Version.', ui.ButtonSet.OK);
+  // Newest commit on main, from GitHub's public feed (its API often refuses Google's servers).
+  var feed = gh('https://github.com/' + REPO + '/commits/main.atom');
+  var entry = feed.split('<entry>')[1] || '';
+  var sha = ((/Commit\/([0-9a-f]{40})/.exec(entry)) || [])[1];
+  var msg = (((/<title>([\s\S]*?)<\/title>/.exec(entry)) || [])[1] || '').trim();
+  var when = (((/<updated>([^<]+)<\/updated>/.exec(entry)) || [])[1] || '');
+  if (!sha) { ui.alert('Couldn\'t read GitHub just now. Nothing was changed. Try again in a minute.'); return; }
+  var code = gh('https://raw.githubusercontent.com/' + REPO + '/' + sha + '/apps-script/Code.gs');
+  if (code.indexOf('function doPost') < 0) { ui.alert('The script on GitHub looks incomplete, so don\'t copy it. Nothing was changed.'); return; }
+  var dated = when ? Utilities.formatDate(new Date(when), TZ, 'd MMM, HH:mm') : '';
+  var editor = 'https://script.google.com/home/projects/' + ScriptApp.getScriptId() + '/edit';
+  var html =
+    '<style>body{font-family:Arial,sans-serif;font-size:14px;color:#1f2a44;margin:0}' +
+    'ol{padding-left:20px;margin:8px 0}li{margin:5px 0}b{color:#0b2a5b}' +
+    'button,a.btn{background:#0b2a5b;color:#fff;border:0;border-radius:6px;padding:9px 14px;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}' +
+    '#ok{color:#1b7f3b;font-weight:bold;margin-left:8px}textarea{width:100%;height:60px;font-size:11px;margin-top:8px}' +
+    '.note{color:#5a6478;font-size:12px}</style>' +
+    '<p>Newest change on GitHub' + (dated ? ' (' + dated + ')' : '') + ':<br><b>' + msg + '</b></p>' +
+    '<p><button id="copy">1. Copy script</button><span id="ok"></span></p>' +
+    '<ol start="2"><li><a class="btn" href="' + editor + '" target="_blank">2. Open the script editor</a></li>' +
+    '<li>Click <b>Code.gs</b> on the left, press <b>Ctrl+A</b>, then <b>Ctrl+V</b>, then <b>Ctrl+S</b>.</li>' +
+    '<li><b>Deploy</b> &gt; <b>Manage deployments</b> &gt; pencil icon &gt; Version: <b>New version</b> &gt; <b>Deploy</b>.</li></ol>' +
+    '<p class="note">Never choose "New deployment": that would give the app a new address. ' +
+    'To go back, pick an older version in the same Manage deployments box.</p>' +
+    '<textarea id="t" readonly></textarea>' +
+    '<script>var code=' + JSON.stringify(code).replace(/</g, '\\u003c') + ';' +
+    'var t=document.getElementById("t");t.value=code;' +
+    'document.getElementById("copy").onclick=function(){t.focus();t.select();var ok=false;' +
+    'try{ok=document.execCommand("copy");}catch(e){}' +
+    'var done=function(){document.getElementById("ok").textContent="Copied";};' +
+    'if(ok){done();}else if(navigator.clipboard){navigator.clipboard.writeText(code).then(done,function(){document.getElementById("ok").textContent="Press Ctrl+C now";});}' +
+    'else{document.getElementById("ok").textContent="Press Ctrl+C now";}};</script>';
+  ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(460).setHeight(430), 'Newest script from GitHub');
 }
 
 /* ---------- Entry points ---------- */
