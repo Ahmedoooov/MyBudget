@@ -24,8 +24,10 @@ Google Sheet copy (the only database)    Gemini API (model gemini-flash-lite-lat
   data it read, in the phone's local storage, and the app address and key in local storage.
 - A separate Gemini chat skill ("mybudget-logger") writes to the same sheet directly from
   the Gemini app. It does not use this code.
-- The owner also has an ORIGINAL budget sheet and a Claude dashboard. They are not part of
-  this repo and must never be touched or linked from here.
+- Since 17/12/2026 the sheet copy is the only sheet in daily use: the app, the Gemini skill and
+  Claude all log there. The file's name in Google Drive doesn't matter (the script is bound to the file).
+- The owner also keeps his ORIGINAL budget sheet and a Claude dashboard as a frozen backup. They are
+  not part of this repo and must never be touched or linked from here.
 
 ## Never do these
 
