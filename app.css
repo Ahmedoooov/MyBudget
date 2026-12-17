@@ -326,3 +326,4 @@ button.ba-daycell { cursor: pointer; }
   .ba-tabsec + .ba-tabsec { break-before: page; }
   .ba-hero { box-shadow: none; }
 }
+.mb-chatswitch { margin: 0 0 16px; }

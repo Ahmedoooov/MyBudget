@@ -1,6 +1,6 @@
 /* Keeps the app's own files on the phone so it opens at once, even offline.
  * Sheet data is never handled here: it goes straight to your Apps Script. */
-const VERSION = 'mb-v10';
+const VERSION = 'mb-v11';
 const SHELL = ['./', 'index.html', 'base.css', 'app.css', 'vendor/d3.min.js', 'shim.js', 'data.js', 'ui.js', 'log.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

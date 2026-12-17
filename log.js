@@ -323,7 +323,7 @@
   };
 
   /* ---------- Talk-to-log: say it, Gemini understands it, the sheet gets it ---------- */
-  const T = {pending: null, missing: [], qa: [], busy: false, rec: null, listening: false, finish: '', done: '', part: '', quiet: 0, blocked: false};
+  const T = {pending: null, missing: [], qa: [], chat: [], busy: false, rec: null, listening: false, finish: '', done: '', part: '', quiet: 0, blocked: false};
   const chat = $('talk-chat');
   const bub = (who, text, cls) => {
     const b = document.createElement('div');
@@ -426,7 +426,7 @@
     b.querySelector('.mb-bub-acts').remove();
     const w = bub('app', 'Removing it…', 'is-wait');
     talkBusy(true);
-    try { await MB.api.write('delete', {id}); w.className = 'mb-bub is-app'; w.textContent = 'Removed from the sheet.'; }
+    try { await MB.api.write('delete', {id}); w.className = 'mb-bub is-app'; w.textContent = 'Removed from the sheet.'; chatNote(`(They tapped Undo: #${id} removed from the sheet)`); }
     catch (e) { w.className = 'mb-bub is-app is-bad'; w.textContent = e.message; }
     finally { talkBusy(false); }
   };
@@ -458,7 +458,7 @@
     if (intent === 'delete') {
       const b = bub('app', `Remove this one? ${withNote(c)}.`);
       acts(b, [['Remove it', () => { b.querySelector('.mb-bub-acts').remove(); runChange('delete', c.id, old, null); }],
-        ['Keep it', () => { b.querySelector('.mb-bub-acts').remove(); bub('app', 'Kept. Nothing changed.'); }]]);
+        ['Keep it', () => { b.querySelector('.mb-bub-acts').remove(); bub('app', 'Kept. Nothing changed.'); chatNote(`(They tapped Keep it: #${c.id} not removed)`); }]]);
       return;
     }
     const keys = Object.keys(change);
@@ -471,7 +471,7 @@
     if (change.category && change.subcategory === undefined) next.subcategory = '';
     const b = bub('app', `Change this one? ${withNote(c)}. It becomes: ${describe(next)}.`);
     acts(b, [['Change it', () => { b.querySelector('.mb-bub-acts').remove(); runChange('update', c.id, old, next); }],
-      ['Cancel', () => { b.querySelector('.mb-bub-acts').remove(); bub('app', 'Cancelled. Nothing changed.'); }]]);
+      ['Cancel', () => { b.querySelector('.mb-bub-acts').remove(); bub('app', 'Cancelled. Nothing changed.'); chatNote(`(They tapped Cancel: #${c.id} not changed)`); }]]);
   };
   const runChange = async (action, id, old, next) => {
     const w = bub('app', action === 'delete' ? 'Removing it…' : 'Changing it…', 'is-wait');
@@ -480,6 +480,7 @@
       if (action === 'delete') await MB.api.write('delete', {id});
       else await MB.api.write('update', {id, tx: next});
       w.remove();
+      chatNote(action === 'delete' ? `(They tapped Remove it: #${id} removed)` : `(They tapped Change it: #${id} is now ${shortTx(next)})`);
       const done = bub('app', (action === 'delete' ? `Removed. ${describe(old)}.` : `Changed. Now: ${describe(next)}.`) + leftLine() + cycleLine(), 'is-ok');
       acts(done, [['Undo', async () => {
         done.querySelector('.mb-bub-acts').remove();
@@ -605,9 +606,58 @@
       fallback(w, text);
     } finally { talkBusy(false); }
   };
+  /* ---------- Chat mode (Settings switch): Gemini keeps the whole conversation and works the sheet through the script ---------- */
+  const CHAT_KEY = 'mb.chatMode';
+  const chatOn = () => { try { return localStorage.getItem(CHAT_KEY) === '1'; } catch (e) { return false; } };
+  const chatNote = (text) => { if (chatOn()) { T.chat.push({role: 'model', text}); T.chat = T.chat.slice(-16); } };
+  const savedBubble = (tx, id) => {
+    const b = bub('app', `Saved. ${describe(tx)}.`, 'is-ok');
+    acts(b, [
+      ['Undo', () => undo(id, b)],
+      ['Change', () => { closeTalk(); openEdit(Object.assign({}, tx, {id})); }]
+    ]);
+  };
+  const chatIt = async (text) => {
+    const w = bub('app', 'Thinking…', 'is-wait');
+    talkBusy(true);
+    const history = T.chat.slice(-14);
+    T.chat.push({role: 'user', text});
+    try {
+      const r = await MB.api.write('chat', {text, history});
+      w.remove();
+      const added = r.added || [];
+      const props = r.proposals || [];
+      let note = r.reply || '';
+      bub('app', r.reply || 'Done.');
+      added.forEach((a) => { savedBubble(a.tx, a.id); note += ` (Saved #${a.id}: ${shortTx(a.tx)})`; });
+      if (added.length) {
+        const left = (leftLine() + cycleLine()).trim();
+        if (left) bub('app', left, 'is-tip');
+        const last = added[added.length - 1];
+        tipBubble(Object.assign({}, last.tx, {id: last.id}), 'add', []);
+      }
+      props.forEach((p) => {
+        confirmChange(p.intent, p.candidate, p.change || {});
+        note += ` (Shown with a button, waiting for their tap: ${p.intent === 'delete' ? 'remove' : 'change'} #${p.candidate.id})`;
+      });
+      T.chat.push({role: 'model', text: note || 'Done.'});
+      T.chat = T.chat.slice(-16);
+      $('talk-hint').textContent = props.length ? 'Tap a button to confirm, or keep talking.' : 'Keep talking, or tap the mic.';
+    } catch (e) {
+      T.chat.pop();
+      const m = String(e && e.message || '');
+      w.className = 'mb-bub is-app is-bad';
+      w.textContent = m === 'gemini_off' ? 'Gemini isn\'t set up in the sheet yet, so use the form for now.'
+        : m === 'unknown_action' ? 'Chat mode needs the newest sheet script. Turn it off in Settings for now.'
+        : m;
+      fallback(w, text);
+    } finally { talkBusy(false); }
+  };
+
   const sendTalk = (text) => {
     text = String(text || '').trim();
     if (!text || T.busy) return;
+    if (chatOn()) { bub('me', text); chatIt(text); return; }
     if (T.pending && T.missing.length) {
       /* A question, or no figure when the amount is what's missing: drop the half-finished log and answer it instead. */
       if (QUESTION_RX.test(text) || (T.missing[0] === 'amount' && !hasAmount(text))) { T.pending = null; T.missing = []; }
@@ -695,9 +745,14 @@
     const r = MB.api.raw();
     if (r && !geminiOn()) { openAdd(); return; }
     chat.replaceChildren();
-    T.pending = null; T.missing = []; T.qa = []; talkBusy(false);
-    bub('app', 'What did you spend or receive?');
-    $('talk-hint').textContent = 'Say it, for example "50 dirhams groceries cash". To fix one, say "remove the last one".';
+    T.pending = null; T.missing = []; T.qa = []; T.chat = []; talkBusy(false);
+    if (chatOn()) {
+      bub('app', 'Hi! Tell me what you spent, ask anything about your money, or ask me to fix something.');
+      $('talk-hint').textContent = 'Talk normally. Tap the mic when you\'re done.';
+    } else {
+      bub('app', 'What did you spend or receive?');
+      $('talk-hint').textContent = 'Say it, for example "50 dirhams groceries cash". To fix one, say "remove the last one".';
+    }
     $('talk-text').value = '';
     $('talk-sheet').hidden = false;
     document.body.style.overflow = 'hidden';
@@ -742,6 +797,9 @@
     $('cfg-url').value = c ? c.url : '';
     $('cfg-key').value = c ? c.key : '';
     $('cfg-cancel').hidden = !c;
+    $('cfg-chat-row').hidden = !c;
+    $('cfg-chat').checked = chatOn();
+    $('cfg-chat').setAttribute('aria-checked', String(chatOn()));
     $('cfg-msg').textContent = '';
     $('setup').hidden = false;
     if ($('setup').scrollIntoView) $('setup').scrollIntoView({block: 'start'});
@@ -749,6 +807,12 @@
   MB.showSetup = showSetup;
   $('open-settings').addEventListener('click', () => { if ($('setup').hidden) showSetup(); else $('setup').hidden = true; });
   $('cfg-cancel').addEventListener('click', () => { $('setup').hidden = true; });
+  $('cfg-chat').addEventListener('change', () => {
+    const on = $('cfg-chat').checked;
+    try { if (on) localStorage.setItem(CHAT_KEY, '1'); else localStorage.removeItem(CHAT_KEY); } catch (e) { /* ignore */ }
+    $('cfg-chat').setAttribute('aria-checked', String(on));
+    toast(on ? 'Chat mode is on. Tap the mic and talk normally.' : 'Chat mode is off. Back to the usual way.');
+  });
   async function connectWith(c, m) {
     m.classList.remove('is-bad');
     m.textContent = 'Connecting…';
