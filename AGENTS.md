@@ -74,7 +74,13 @@ Google Sheet copy (the only database)    Gemini API (model gemini-flash-lite-lat
   - `log` `{text}`: like `parse`, then writes at once when amount, category and (for expenses)
     the account are known; for edit/delete it only returns the matching rows and the app
     asks the owner to confirm;
-  - `ask` `{text}`: answers a question about the money; writes nothing.
+  - `ask` `{text, history}`: answers a question about the money; writes nothing;
+  - `chat` `{text, history:[{role:'user'|'model', text}]}`: chat mode (Settings switch in the app,
+    stored as `mb.chatMode`; off by default). Gemini function calling with the tools in `CHAT_TOOLS`:
+    reads (`get_overview`, `find_transactions`, `totals_by`) and `add_transactions`, which saves at once
+    (asks cash or card first; refuses a repeat of a row marked `(Saved #id)` in the history).
+    `propose_change` / `propose_delete` never write: the app shows a button and the owner taps it.
+    Every number comes from the script's tools, never from Gemini's own sums.
 - Every call without the right `token` gets `{ok:false, error:'bad_key'}`.
 - `requestId` makes a repeated add harmless (deduplication).
 
@@ -112,6 +118,8 @@ Google Sheet copy (the only database)    Gemini API (model gemini-flash-lite-lat
   run it, read the Execution log, then delete the function and save. `geminiParse_` writes nothing.
 - App: log a 1 MAD expense with the note `TEST`, check it appears in `Transactions`,
   then tap Undo (or remove it), and check the last ID in `Transactions` is back to what it was.
+- `testChat()` and `testQuestions()` can be run from the editor; `testChat` removes the rows it adds.
+  Gemini's free tier allows 15 requests a minute, so space test calls out.
 - Never leave a test row in the sheet.
 
 ## Budget rules the code relies on
