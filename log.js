@@ -555,11 +555,24 @@
       w.className = 'mb-bub is-app is-bad'; w.textContent = e.message;
     } finally { talkBusy(false); }
   };
+  /* Same question test as the sheet script: a question is never logged, even with an older script. */
+  const QUESTION_RX = /^(how|what|when|where|which|who|why|can i|could i|do i|did i|am i|is there|are there|will i|should i|have i|combien|est-ce|est ce|quand|quel|quelle|qu'est|pourquoi|ai-je|puis-je|je peux|wach|wash|ch7al|chhal|sh7al|chno|chnou|imta|fin|kifach|3lach)\b|\?\s*$/i;
+  const CHANGE_RX = /(remove|delete|cancel|undo|erase|wrong|mistake|actually|change|edit|correct|fix|instead|should be|supprim|annul|efface|enl[eè]v|modifi|corrig|en fait|plut[oô]t|au lieu|tromp)/i;
   const logIt = async (text) => {
     const w = bub('app', 'Working on it…', 'is-wait');
     talkBusy(true);
     try {
-      const r = await MB.api.write('log', {text});
+      const isQ = QUESTION_RX.test(text) && !CHANGE_RX.test(text);
+      let r;
+      try { r = await MB.api.write(isQ ? 'ask' : 'log', {text}); }
+      catch (e) {
+        if (isQ && String(e && e.message) === 'unknown_action') {
+          w.className = 'mb-bub is-app is-bad';
+          w.textContent = 'Questions need a small update to the sheet script first. Nothing was logged.';
+          return;
+        }
+        throw e;
+      }
       w.remove();
       if (r.intent === 'question') {
         bub('app', r.answer || 'I couldn\'t find an answer to that.');
