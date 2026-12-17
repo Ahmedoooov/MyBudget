@@ -11,7 +11,9 @@
  * Optional Gemini logging: in Project Settings > Script properties, add GEMINI_KEY
  * (a Gemini API key from Google AI Studio). The sentence you type or say, the date and your
  * category names are sent to Gemini; when the sentence asks to change or remove something,
- * your 30 latest transactions too. Never balances or totals.
+ * your 30 latest transactions too. When you ask a question ("how much on groceries this month?"),
+ * the figures it needs are sent too: this cycle's totals, today's budget, account balances,
+ * planned payments, the savings goal and your transactions since the start of last cycle.
  */
 
 var TZ = 'Africa/Casablanca';
@@ -28,6 +30,7 @@ var READS = {
   categories: ['Calc', 'D5:E40'],
   history: ['Calc', 'G5:J10'],
   goal: ['Calc', 'Q31:R44'],
+  pace: ['Calc', 'Q5:R21'],
   catList: ['Categories', 'A2:B100'],
   subList: ['Subcategories', 'A2:B200']
 };
@@ -85,6 +88,9 @@ function doPost(e) {
   var body = {};
   try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (x) { return json_({ok: false, error: 'bad_request'}); }
   if (!checkToken_(body.token)) return json_({ok: false, error: 'bad_key'});
+  if (body.action === 'ask') {
+    try { return json_({ok: true, result: {intent: 'question', answer: geminiAnswer_(body.text)}}); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
+  }
   if (body.action === 'parse') {
     try { return json_({ok: true, result: geminiParse_(body.text)}); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
   }
@@ -92,18 +98,29 @@ function doPost(e) {
     /* Talk-to-log: Gemini reads the sentence; if amount, category and (for an expense) the account are clear,
        the row is written straight away. Otherwise the app gets back what is missing and asks. */
     var parsed;
-    try { parsed = geminiParse_(body.text); } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
+    try {
+      /* A plain question goes straight to the answer: one Gemini call, not two. */
+      if (QUESTION_START.test(String(body.text || '').trim()) && !CHANGE_WORDS.test(String(body.text || ''))) {
+        var direct = geminiAnswer_(body.text);
+        if (direct !== 'LOG') return json_({ok: true, result: {saved: false, intent: 'question', answer: direct}});
+      }
+      parsed = geminiParse_(body.text);
+      if (parsed.intent === 'question') return json_({ok: true, result: {saved: false, intent: 'question', answer: geminiAnswer_(body.text, true)}});
+    } catch (err) { return json_({ok: false, error: String(err && err.message || err)}); }
     if (parsed.intent === 'edit' || parsed.intent === 'delete') {
       return json_({ok: true, result: {saved: false, intent: parsed.intent, candidates: parsed.candidates, change: parsed.change}});
     }
     var tx = parsed.tx || {};
+    var fee = cardFeeTx_(parsed.cardTopUp, tx.date);
+    if (fee && !(tx.amount > 0)) { tx = fee; fee = null; } /* only a top-up: the fee is the transaction */
+    else matchPlanned_(tx);
     var missing = [];
     if (!(tx.amount > 0)) missing.push('amount');
     if (tx.type !== 'Transfer' && !tx.category) missing.push('category');
     if (tx.type === 'Expense' && !tx.accountSaid) missing.push('account');
-    if (missing.length) return json_({ok: true, result: {saved: false, tx: tx, missing: missing}});
-    var w = writeLocked_(body, 'add', {tx: tx});
-    if (w.ok) w.result = {saved: true, tx: tx, id: w.result && w.result.id};
+    if (missing.length) return json_({ok: true, result: {saved: false, tx: tx, missing: missing, also: fee ? [fee] : []}});
+    var w = writeLocked_(body, 'add', {tx: tx, also: fee ? [fee] : []});
+    if (w.ok) w.result = {saved: true, tx: tx, id: w.result && w.result.id, also: (w.result && w.result.also) || []};
     return json_(w);
   }
   return json_(writeLocked_(body, body.action, body));
@@ -121,7 +138,13 @@ function writeLocked_(body, action, args) {
       if (seen) return JSON.parse(seen);
     }
     var result;
-    if (action === 'add') result = addTx_(args.tx || {});
+    if (action === 'add') {
+      result = addTx_(args.tx || {});
+      /* Extra rows that belong to the same sentence, like the university card top-up fee. */
+      if (!result.duplicate && Array.isArray(args.also) && args.also.length) {
+        result.also = args.also.slice(0, 2).map(function (x) { var a = addTx_(x); return {id: a.id, tx: x}; });
+      }
+    }
     else if (action === 'update') result = updateTx_(args.id, args.tx || {});
     else if (action === 'delete') result = deleteTx_(args.id);
     else return {ok: false, error: 'unknown_action'};
@@ -334,6 +357,9 @@ function saveDailyBudget_() {
 
 /* ---------- Gemini (optional): turns one sentence into a form to check. It never writes. ---------- */
 /* Words that suggest the person wants to change or remove something already logged. Only then are recent rows sent to Gemini. */
+/* Sentences that start like a question go straight to geminiAnswer_ (English, French, Darija). */
+var QUESTION_START = /^(how|what|when|where|which|who|why|can i|could i|do i|did i|am i|is there|are there|will i|should i|have i|combien|est-ce|est ce|quand|quel|quelle|qu'est|pourquoi|ai-je|puis-je|je peux|wach|wash|ch7al|chhal|sh7al|ch7al|chno|chnou|imta|fin|kifach|3lach)\b|\?\s*$/i;
+
 var CHANGE_WORDS = /(remove|delete|cancel|undo|erase|wrong|mistake|actually|change|edit|correct|fix|instead|should be|supprim|annul|efface|enl[eè]v|modifi|corrig|en fait|plut[oô]t|au lieu|tromp)/i;
 
 /* The latest transactions as app objects, newest (highest id) first. */
@@ -380,9 +406,12 @@ function geminiParse_(text) {
     catLines,
     'date: YYYY-MM-DD. Yesterday, a weekday or a date in the sentence counts; otherwise today.',
     'note: 1 to 4 words in the language of the sentence, without the amount or the account.',
-    'If no amount is given, set amount to 0.'
+    'If no amount is given, set amount to 0.',
+    'cardTopUp: if the person says they topped up, charged or put money on their university card (for lunches), the amount put on the card; otherwise 0. The top-up itself is not the transaction: if they also paid a lunch with the card, the lunch is the transaction (Restaurants & cafés, Work lunch, Current account, accountSaid true); if not, set amount to 0.',
+    mayChange
+      ? 'intent: add for a new transaction. question if the person is asking something about their money and not telling you about a transaction. delete if the person asks to remove, delete or cancel a transaction already logged. edit if they say a transaction already logged was wrong or should change.'
+      : 'intent: add for a new transaction. question if the person is asking something about their money (how much, can I afford, when, did I...) and not telling you about a transaction.'
   ].concat(mayChange ? [
-    'intent: add for a new transaction. delete if the person asks to remove, delete or cancel a transaction already logged. edit if they say a transaction already logged was wrong or should change.',
     'targetIds: for edit or delete, the ids from the list below that match what they describe, best match first. "The last one" or "the previous one" means the first row of the list. Give several ids only when several fit equally well. Empty for add.',
     'For edit, put only what changes in changeAmount (0 if the amount stays), changeAccount, changeCategory, changeSubcategory, changeDate and changeNote; leave the others empty.',
     'Recent transactions, newest first (id | date | type | amount | category > subcategory | account -> to account | note):',
@@ -399,16 +428,18 @@ function geminiParse_(text) {
       subcategory: {type: 'STRING'},
       date: {type: 'STRING'},
       note: {type: 'STRING'},
-      accountSaid: {type: 'BOOLEAN'}
+      accountSaid: {type: 'BOOLEAN'},
+      cardTopUp: {type: 'NUMBER'},
+      intent: {type: 'STRING', enum: ['add', 'question']}
     },
-    required: ['type', 'amount', 'account', 'category', 'date', 'accountSaid']
+    required: ['type', 'amount', 'account', 'category', 'date', 'accountSaid', 'intent']
   };
   if (mayChange) {
-    schema.properties.intent = {type: 'STRING', enum: ['add', 'edit', 'delete']};
+    schema.properties.intent = {type: 'STRING', enum: ['add', 'question', 'edit', 'delete']};
     schema.properties.targetIds = {type: 'ARRAY', items: {type: 'INTEGER'}};
     ['changeAccount', 'changeCategory', 'changeSubcategory', 'changeDate', 'changeNote'].forEach(function (k) { schema.properties[k] = {type: 'STRING'}; });
     schema.properties.changeAmount = {type: 'NUMBER'};
-    schema.required = schema.required.concat(['intent', 'targetIds']);
+    schema.required = schema.required.concat(['targetIds']);
   }
   var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
     method: 'post',
@@ -447,8 +478,10 @@ function geminiParse_(text) {
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(g.date || '')) && g.date <= today) out.date = g.date;
   if (g.note) out.note = String(g.note).slice(0, 80);
+  if (g.intent === 'question') return {intent: 'question', model: model};
   var intent = mayChange && (g.intent === 'edit' || g.intent === 'delete') ? g.intent : 'add';
-  if (intent === 'add') return {tx: out, model: model, intent: 'add'};
+  var topUp = Math.round(Number(g.cardTopUp) * 100) / 100;
+  if (intent === 'add') return {tx: out, model: model, intent: 'add', cardTopUp: topUp > 0 ? topUp : 0};
   /* Edit or delete: never written here. The app shows the matching rows and waits for a tap. */
   var byId = {};
   recent.forEach(function (r) { byId[r.id] = r; });
@@ -471,3 +504,99 @@ function geminiParse_(text) {
   }
   return {intent: intent, candidates: candidates, change: change, model: model};
 }
+
+/* ---------- University card fee and planned payments ---------- */
+/* Topping up the university card costs 1% (0.50 on 50), taken from the current account. */
+function cardFeeTx_(topUp, date) {
+  topUp = Number(topUp) || 0;
+  if (!(topUp > 0)) return null;
+  var fee = Math.round(topUp) / 100;
+  if (!(fee > 0)) return null;
+  return {type: 'Expense', amount: fee, account: 'Current account', accountSaid: true, category: 'Fees & loans',
+    subcategory: 'Top-up fees', date: date || todayISO_(), note: 'University card top-up fee', recurringItem: ''};
+}
+
+/* A new expense that matches a planned payment still to pay this cycle gets its exact name in column I. */
+function matchPlanned_(tx) {
+  if (!tx || tx.type !== 'Expense' || !(tx.amount > 0) || !tx.category || tx.recurringItem) return;
+  var rows = sheet_('Recurring').getRange('A2:I100').getDisplayValues();
+  var note = String(tx.note || '').toLowerCase();
+  var best = null;
+  rows.forEach(function (r) {
+    if (!r[0] || r[1] !== 'Expense' || r[6] !== 'Yes' || r[3] !== tx.category) return;
+    if (/^(paid|inactive|later)$/i.test(String(r[8]).trim())) return;
+    var planned = Number(String(r[2]).replace(/[^0-9.\-]/g, '')) || 0;
+    var sameAmount = planned > 0 && Math.abs(planned - tx.amount) <= Math.max(1, planned * 0.02);
+    var named = note && note.indexOf(String(r[0]).toLowerCase()) >= 0;
+    if (sameAmount || named) best = best || r[0];
+  });
+  if (best) tx.recurringItem = best;
+}
+
+/* ---------- Questions, answered from the sheet ---------- */
+function geminiAnswer_(text, mustAnswer) {
+  var key = geminiKey_();
+  if (!key) throw new Error('gemini_off');
+  text = String(text || '').trim().slice(0, 500);
+  if (!text) throw new Error('Ask me something about your money first.');
+  var model = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || 'gemini-flash-lite-latest';
+  var pairs = function (tab, a1) {
+    return sheet_(tab).getRange(a1).getDisplayValues().filter(function (r) { return r[0] && r[1] !== '' && r[1] !== '#N/A'; })
+      .map(function (r) { return r[0] + ': ' + r[1]; }).join('\n');
+  };
+  var st = sheet_('Settings').getRange('B5:B9').getDisplayValues();
+  var cycleStart = cellISO_(st[1][0]);
+  var prevStart = (function () {
+    var d = isoToDate_(cycleStart); d.setMonth(d.getMonth() - 1);
+    return Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
+  })();
+  var tx = sheet_('Transactions');
+  var last = lastRowInA_(tx);
+  var rows = last >= 2 ? tx.getRange(2, 1, last - 1, 10).getValues() : [];
+  var txLines = rows.filter(function (r) { return String(r[0]).trim() !== '' && cellISO_(r[1]) >= prevStart; }).slice(-400).map(function (r) {
+    return [r[0], cellISO_(r[1]), r[2], Math.round(Number(r[3]) * 100) / 100,
+      r[4] + (r[9] ? ' > ' + r[9] : ''), r[5] + (r[6] ? ' -> ' + r[6] : ''), String(r[7] || '').slice(0, 80), r[8] || ''].join(' | ');
+  }).join('\n');
+  var recurring = sheet_('Recurring').getRange('A2:I100').getDisplayValues().filter(function (r) { return r[0] && r[6] === 'Yes'; })
+    .map(function (r) { return r[0] + ' | ' + r[1] + ' | ' + r[2] + ' MAD | ' + r[3] + ' | due ' + r[7] + ' | ' + r[8]; }).join('\n');
+  var instruction = [
+    'You answer questions about one person\'s personal budget, using only the figures below from their budget sheet. Currency is MAD (dirhams).',
+    mustAnswer ? '' : 'If the message is not a question but tells you about money spent or received that should be logged, reply with exactly LOG and nothing else.',
+    'Today is ' + todayISO_() + '. The budget cycle runs from payday (the 28th) to the 27th: this cycle started ' + cycleStart + ' and ends ' + cellISO_(st[2][0]) + ', ' + st[4][0] + ' days left including today. "This month" means this cycle unless they name a calendar month.',
+    'Answer in 1 to 3 short sentences, in the language of the question, plain text with no markdown. Lead with the number they asked for. Round to 2 decimals.',
+    'For "can I afford X": say what X would leave for today and for the rest of the cycle, and the new amount per day until payday. If it would put them over, say so plainly and by how much.',
+    'For totals, add up the matching transactions yourself and check them against the category totals when the whole category this cycle is asked. Transfers between their own accounts are not spending.',
+    'If the figures below can\'t answer it, say so in one sentence. Never make up a figure.',
+    '',
+    'THIS CYCLE:', pairs('Calc', 'A5:B16'),
+    'TODAY:', pairs('Calc', 'Q24:R27'),
+    'PACE:', pairs('Calc', 'Q5:R21'),
+    'SPENT BY CATEGORY THIS CYCLE:', pairs('Calc', 'D5:E40'),
+    'ACCOUNT BALANCES:', pairs('Calc', 'A18:B20'),
+    'SAVINGS GOAL:', pairs('Calc', 'Q31:R44'),
+    'PLANNED PAYMENTS (name | type | amount | category | due | status):', recurring || '(none)',
+    'TRANSACTIONS SINCE ' + prevStart + ' (id | date | type | amount | category > subcategory | account -> to account | note | planned payment):', txLines || '(none)'
+  ].join('\n');
+  var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: {'x-goog-api-key': key},
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      systemInstruction: {parts: [{text: instruction}]},
+      contents: [{role: 'user', parts: [{text: text}]}],
+      generationConfig: {temperature: 0.1, maxOutputTokens: 400}
+    })
+  });
+  var code = res.getResponseCode();
+  if (code === 429) throw new Error('Gemini is busy or out of free requests for now. Try again in a minute.');
+  if (code === 400 || code === 403) throw new Error('Gemini refused the request. Check the GEMINI_KEY in the script.');
+  if (code !== 200) throw new Error('Gemini didn\'t answer (' + code + '). Try again in a minute.');
+  var j = JSON.parse(res.getContentText());
+  var parts = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
+  var out = (parts || []).map(function (x) { return x.text || ''; }).join('').trim();
+  if (!out) throw new Error('Gemini didn\'t have an answer. Try asking another way.');
+  if (/^LOG\.?$/i.test(out)) return mustAnswer ? 'I couldn\'t tell if that was a question. Try asking another way.' : 'LOG';
+  return out.replace(/\*\*/g, '').slice(0, 1200);
+}
+

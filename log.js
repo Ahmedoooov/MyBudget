@@ -363,14 +363,63 @@
     $('talk-send').disabled = on;
   };
 
-  const doneBubble = (tx, id) => {
-    const b = bub('app', `Logged. ${describe(tx)}.` + leftLine(), 'is-ok');
+  /* ---------- Tips after a log, change or removal (from the fresh sheet figures, no extra call) ---------- */
+  const num = (v) => { const n = Number(String(v == null ? '' : v).replace(/,/g, '').replace('%', '')); return isFinite(n) && String(v).trim() !== '' ? n : null; };
+  const rawPairs = (key) => {
+    const raw = MB.api.raw && MB.api.raw();
+    const out = {};
+    ((raw && raw[key]) || []).forEach((r) => { if (r && r[0]) out[String(r[0]).trim()] = r[1]; });
+    return out;
+  };
+  const cycleLine = () => {
+    const sum = rawPairs('summary');
+    const left = num(sum['Left after planned']);
+    const daily = num(sum['Daily allowance']);
+    if (left === null) return '';
+    if (left < 0) return ` You're ${money(-left)} MAD over for this cycle.`;
+    return ` Cycle: ${money(left)} left` + (daily !== null ? `, ${money(daily)} a day until payday.` : '.');
+  };
+  const PACE_KEY = 'mb.paceTip';
+  const tipsFor = (tx, kind, also) => {
+    const tips = [];
+    const today = rawPairs('today');
+    const sum = rawPairs('summary');
+    const leftToday = num(today['Left for today']);
+    const daysLeft = num(sum['Days left']);
+    const daily = num(sum['Daily allowance']);
+    (also || []).forEach((a) => {
+      if (a && a.tx && a.tx.subcategory === 'Top-up fees') tips.push(`I also logged the ${money(a.tx.amount)} MAD university card fee (1%).`);
+    });
+    if (kind === 'add' && tx && tx.subcategory === 'Top-up fees' && /university card/i.test(tx.note || '')) tips.push('That\'s the 1% university card fee. Log the lunches as you pay them.');
+    if (kind === 'add' && tx && tx.recurringItem) tips.push(`That covers your planned payment "${tx.recurringItem}", so it doesn't come out of your everyday budget.`);
+    if (kind === 'add' && tx && tx.subcategory === 'To be reimbursed') tips.push('It counts as spending until it\'s paid back. Tell me when it is.');
+    if (kind === 'add' && tx && tx.type === 'Expense' && !tx.recurringItem && tx.amount >= 300 && daysLeft && daysLeft > 1 && daily !== null) {
+      tips.push(`That's about ${money(tx.amount / daysLeft)} MAD a day less for the ${daysLeft} days to payday.`);
+    }
+    if (leftToday !== null && leftToday < 0 && kind !== 'delete') tips.push(`You're ${money(-leftToday)} MAD over today's budget.`);
+    /* The pace warning from the sheet, once a day at most */
+    const pace = rawPairs('pace');
+    const overOn = String(pace['Goes over budget around'] || '').trim();
+    if (overOn && !/^(#|never|-|—)/i.test(overOn) && kind === 'add' && localStorage.getItem(PACE_KEY) !== isoDay(0)) {
+      tips.push(`At this pace you'd go over budget around ${overOn}.`);
+      try { localStorage.setItem(PACE_KEY, isoDay(0)); } catch (e) { /* ignore */ }
+    }
+    return tips.slice(0, 2).join(' ');
+  };
+  const tipBubble = (tx, kind, also) => {
+    const t = tipsFor(tx, kind, also);
+    if (t) bub('app', t, 'is-tip');
+  };
+
+  const doneBubble = (tx, id, also) => {
+    const b = bub('app', `Logged. ${describe(tx)}.` + leftLine() + cycleLine(), 'is-ok');
     acts(b, [
       ['Undo', () => undo(id, b)],
       ['Change', () => { closeTalk(); openEdit(Object.assign({}, tx, {id})); }],
       ['Log another', () => { startTalkMic(); }]
     ]);
-    $('talk-hint').textContent = 'Tap the mic to log another one.';
+    tipBubble(Object.assign({}, tx, {id}), 'add', also);
+    $('talk-hint').textContent = 'Tap the mic to log another one, or ask a question.';
   };
   const undo = async (id, b) => {
     if (!id) return;
@@ -431,7 +480,7 @@
       if (action === 'delete') await MB.api.write('delete', {id});
       else await MB.api.write('update', {id, tx: next});
       w.remove();
-      const done = bub('app', (action === 'delete' ? `Removed. ${describe(old)}.` : `Changed. Now: ${describe(next)}.`) + leftLine(), 'is-ok');
+      const done = bub('app', (action === 'delete' ? `Removed. ${describe(old)}.` : `Changed. Now: ${describe(next)}.`) + leftLine() + cycleLine(), 'is-ok');
       acts(done, [['Undo', async () => {
         done.querySelector('.mb-bub-acts').remove();
         const u = bub('app', 'Putting it back…', 'is-wait');
@@ -443,6 +492,7 @@
         } catch (e) { u.className = 'mb-bub is-app is-bad'; u.textContent = e.message; }
         finally { talkBusy(false); }
       }]]);
+      tipBubble(action === 'delete' ? old : next, action === 'delete' ? 'delete' : 'update');
     } catch (e) {
       w.className = 'mb-bub is-app is-bad'; w.textContent = e.message;
     } finally { talkBusy(false); }
@@ -493,26 +543,33 @@
   const saveTalk = async () => {
     const tx = Object.assign({}, T.pending);
     delete tx.accountSaid;
-    T.pending = null;
+    const also = (T.also || []).map((a) => { const c = Object.assign({}, a); delete c.accountSaid; return c; });
+    T.pending = null; T.also = [];
     const w = bub('app', 'Saving to your sheet…', 'is-wait');
     talkBusy(true);
     try {
-      const r = await MB.api.write('add', {tx});
+      const r = await MB.api.write('add', {tx, also});
       w.remove();
-      doneBubble(tx, r.id);
+      doneBubble(tx, r.id, r.also);
     } catch (e) {
       w.className = 'mb-bub is-app is-bad'; w.textContent = e.message;
     } finally { talkBusy(false); }
   };
   const logIt = async (text) => {
-    const w = bub('app', 'Logging it…', 'is-wait');
+    const w = bub('app', 'Working on it…', 'is-wait');
     talkBusy(true);
     try {
       const r = await MB.api.write('log', {text});
       w.remove();
-      if (r.saved) { doneBubble(r.tx, r.id); return; }
+      if (r.intent === 'question') {
+        bub('app', r.answer || 'I couldn\'t find an answer to that.');
+        $('talk-hint').textContent = 'Ask another question, or tap the mic to log something.';
+        return;
+      }
+      if (r.saved) { doneBubble(r.tx, r.id, r.also); return; }
       if (r.intent === 'edit' || r.intent === 'delete') { handleChange(r); return; }
       T.pending = r.tx || {};
+      T.also = r.also || [];
       T.missing = (r.missing || []).slice();
       if (!T.missing.length) { saveTalk(); return; }
       askNext();

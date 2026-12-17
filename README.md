@@ -58,7 +58,12 @@ To change the key, run `setup` again and paste the new key into the app.
 
 What goes to Gemini: the sentence, today's date and your category names. When the sentence sounds
 like a change or removal (remove, delete, wrong, actually, supprime, en fait…), your 30 latest
-transactions go too, so Gemini can find the one you mean. Never balances or totals.
+transactions go too, so Gemini can find the one you mean.
+When you ask a question ("how much on groceries this month?", "can I afford a 300 dh dinner?"),
+the script also sends this cycle's totals, today's budget, account balances, planned payments,
+the savings goal and your transactions since the start of last cycle, so Gemini can answer.
+After each log, change or removal the app adds a short tip (card fee, pay-back, per-day impact)
+worked out on your phone from the sheet; nothing extra goes to Gemini for tips.
 To use another model, add a script property `GEMINI_MODEL`
 (default `gemini-flash-lite-latest`). This key is separate from a Google AI Pro subscription.
 
