@@ -56,10 +56,12 @@ function connectPhone() {
   var html = '<div style="font-family:Arial,sans-serif;text-align:center">' +
     '<p style="font-size:15px;margin:4px 0 12px">Point your phone camera at this code and open the link.</p>' +
     '<div id="qr" style="display:inline-block;padding:10px;background:#fff"></div>' +
-    '<p style="font-size:13px;color:#555;margin-top:12px">Then in Chrome tap \u22EE and Add to Home screen.<br>Keep this code private: it opens your budget.</p></div>' +
+    '<p style="font-size:13px;color:#555;margin-top:12px">Then in Chrome tap \u22EE and Add to Home screen.<br>Keep this code private: it opens your budget.</p>' +
+    '<p style="margin:14px 0 0"><a href="' + link.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" target="_blank" rel="noopener" ' +
+    'style="display:inline-block;padding:9px 16px;border-radius:8px;background:#0284C7;color:#fff;text-decoration:none;font-size:14px">Open on this computer</a></p></div>' +
     '<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>' +
     '<script>new QRCode(document.getElementById("qr"),{text:' + JSON.stringify(link) + ',width:260,height:260,correctLevel:QRCode.CorrectLevel.M});</script>';
-  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(340).setHeight(420), 'Connect your phone');
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(340).setHeight(470), 'Connect your phone');
 }
 
 /* Add Gemini key: Extensions > Macros > Add Gemini key, paste the key from AI Studio, OK. */
