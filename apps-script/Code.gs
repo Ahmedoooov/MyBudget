@@ -668,8 +668,10 @@ var CHAT_TOOLS = [{functionDeclarations: [
       subcategory: {type: 'STRING', description: 'Exact name from the list, or empty.'},
       date: {type: 'STRING', description: 'YYYY-MM-DD. Today unless they say another day.'},
       note: {type: 'STRING', description: '1 to 4 words in English, without the amount or the account.'},
-      university_card_top_up: {type: 'NUMBER', description: 'Amount put on the university card, if they topped it up; otherwise 0.'}
-    }, required: ['type', 'amount', 'account', 'category', 'date']}}}, required: ['items']}},
+      university_card_top_up: {type: 'NUMBER', description: 'Amount put on the university card, if they topped it up; otherwise 0.'},
+      paid_with_said: {type: 'BOOLEAN', description: 'True only if the person said how it was paid or which account (cash, card, bank, current account, savings), in this message or earlier in the conversation.'},
+      again: {type: 'BOOLEAN', description: 'True only if they clearly say this is another one, the same as something already saved in this conversation.'}
+    }, required: ['type', 'amount', 'account', 'category', 'date', 'paid_with_said']}}}, required: ['items']}},
   {name: 'propose_change', description: 'Show the person a change to one transaction, with a button to confirm it. Nothing changes until they tap it. Give only the fields that change.',
     parameters: {type: 'OBJECT', properties: {
       id: {type: 'INTEGER'},
@@ -785,6 +787,9 @@ function runChatTool_(name, a, st) {
       items.forEach(function (it) {
         if (st.added.length >= 8) { results.push({saved: false, error: 'Too many in one message.'}); return; }
         try {
+          if (it.type === 'Expense' && it.paid_with_said !== true && !(Number(it.university_card_top_up) > 0)) {
+            throw new Error('Not saved: they did not say cash or card. Ask "Cash or card?" and save it once they answer.');
+          }
           var date = String(it.date || today);
           if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) throw new Error('The date must be YYYY-MM-DD and not in the future.');
           var tx = {type: it.type, amount: r2_(Number(it.amount) || 0), account: it.account || 'Current account',
@@ -794,6 +799,10 @@ function runChatTool_(name, a, st) {
           if (fee && !(tx.amount > 0)) { tx = fee; fee = null; }
           else if (!(tx.amount > 0)) throw new Error('No amount. Ask them how much it was.');
           else matchPlanned_(tx);
+          if (it.again !== true) {
+            var twin = st.recentSaved.filter(function (r) { return r.date === tx.date && r.type === tx.type && Math.abs(r.amount - tx.amount) < 0.005 && r.category === tx.category; })[0];
+            if (twin) throw new Error('Not saved: this is already in the sheet as #' + twin.id + ' (saved earlier in this conversation). If they are correcting it, use propose_change on #' + twin.id + '. If it really is a second one, set again to true.');
+          }
           var list = [tx].concat(fee ? [fee] : []);
           list.forEach(function (x) {
             var clean = cleanTx_(x);
@@ -855,7 +864,7 @@ function chatInstruction_(st) {
     'When they name a subcategory or a thing (coffee, groceries, fuel), look up that subcategory or word, not the whole category. A short follow-up like "no, only coffee" corrects their previous question.',
     'For "can I afford X" or "how am I doing", use get_overview: start with Yes, Yes but, or No, then say what it would leave for today and for the rest of the cycle.',
     'LOGGING: when they tell you about money they spent, received or moved, call add_transactions right away, all items of the message in one call. Each needs an amount; if the amount is missing, ask for it and log nothing. For an expense, if they did not say how they paid (cash, or card, bank or current account), ask "Cash or card?" before logging. Pick category and subcategory from the list below; if none fits well, use the closest category with an empty subcategory. A question is never something to log.',
-    'Never log the same thing twice. Lines in the conversation like "(Saved #99 ...)" are already in the sheet. When they answer a question you asked (the amount, cash or card), log the transaction from their earlier message once.',
+    'Never log the same thing twice. Lines in the conversation like "(Saved #99 ...)" are already in the sheet. When they answer a question you asked (the amount, cash or card), log the transaction from their earlier message once. If they correct something already saved ("it was cash", "no, 15"), that is a change: use propose_change on its id, never add it again.',
     'A cash withdrawal or ATM is a Transfer from Current account to Cash. Putting money aside or into savings is a Transfer to Savings. Topping up the university card: put the amount in university_card_top_up (the 1% fee is logged for them); the top-up itself is not spending. A lunch paid with that card is an Expense, Restaurants & cafés > Work lunch, Current account.',
     'After saving, reply with one short sentence that says what you saved; the app shows the saved rows with Undo and what is left, so do not repeat those figures. If a save failed, say why in plain words and ask what you need.',
     'CHANGES AND REMOVALS: find the transaction first with find_transactions (by date, amount, words). "The last one" means the transaction with the highest id. If exactly one fits, call propose_change or propose_delete; if several fit, ask which one, naming date and amount; if none, say so. You can never change or remove anything yourself: the app shows a button and they tap it. Say "Tap Change it to confirm" or "Tap Remove it to confirm".',
@@ -865,11 +874,12 @@ function chatInstruction_(st) {
   ].join('\n');
 }
 
-function geminiCall_(model, key, payload) {
+function geminiCall_(model, key, payload, retried) {
   var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
     method: 'post', contentType: 'application/json', headers: {'x-goog-api-key': key}, muteHttpExceptions: true, payload: JSON.stringify(payload)
   });
   var code = res.getResponseCode();
+  if ((code === 429 || code === 503) && !retried) { Utilities.sleep(6000); return geminiCall_(model, key, payload, true); }
   if (code === 429) throw new Error('Gemini is busy or out of free requests for now. Try again in a minute.');
   if (code === 400 || code === 403) throw new Error('Gemini refused the request (' + code + '). ' + String(res.getContentText()).slice(0, 200));
   if (code !== 200) throw new Error('Gemini didn\'t answer (' + code + '). Try again in a minute.');
@@ -892,6 +902,11 @@ function chat_(body) {
     daysLeft: s[4][0], added: [], proposals: []};
   var d = isoToDate_(st.cycleStart); d.setMonth(d.getMonth() - 1); st.prevStart = Utilities.formatDate(d, TZ, 'yyyy-MM-dd');
   var e = isoToDate_(st.cycleStart); e.setDate(e.getDate() - 1); st.prevEnd = Utilities.formatDate(e, TZ, 'yyyy-MM-dd');
+  var savedIds = {};
+  (Array.isArray(body.history) ? body.history : []).forEach(function (h) {
+    String(h && h.text || '').replace(/Saved #(\d+)/g, function (_, id) { savedIds[id] = true; return _; });
+  });
+  st.recentSaved = Object.keys(savedIds).length ? allTx_().filter(function (t) { return savedIds[String(t.id)]; }) : [];
   var contents = chatHistory_(body.history).concat([{role: 'user', parts: [{text: text}]}]);
   if (contents.length > 1 && contents[contents.length - 2].role === 'user') {
     var lastUser = contents.splice(contents.length - 2, 1)[0];
@@ -940,6 +955,7 @@ function chat_(body) {
 function testChat() {
   var made = [];
   var say = function (history, text) {
+    Utilities.sleep(4500); /* stay under the free limit of 15 Gemini requests a minute */
     var r = chat_({text: text, history: history}).result;
     r.added.forEach(function (a) { made.push(a.id); });
     Logger.log('YOU: ' + text + '\nAPP: ' + r.reply + '\n   tools: ' + r.steps.join(', ') + (r.added.length ? '\n   saved: ' + JSON.stringify(r.added) : '') + (r.proposals.length ? '\n   proposed: ' + JSON.stringify(r.proposals) : ''));
@@ -957,6 +973,7 @@ function testChat() {
     var h2 = [];
     say(h2, 'I just bought a coffee for 12 dirhams');
     say(h2, 'cash');
+    say(h2, 'oh wait it was 15 not 12');
     say([], '7 dirhams water cash and 3 dirhams tissues cash');
   } finally {
     made.sort(function (x, y) { return y - x; }).forEach(function (id) { deleteTx_(id); });
