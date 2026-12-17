@@ -70,8 +70,9 @@ To use another model, add a script property `GEMINI_MODEL`
 (default `gemini-flash-lite-latest`). This key is separate from a Google AI Pro subscription.
 
 ### Updating the script later
-After editing `Code.gs`, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**,
-so the URL stays the same.
+When `Code.gs` changed on GitHub: in the sheet, **Extensions > Macros > Get newest script from GitHub**,
+press **Copy script**, open the editor, paste it over `Code.gs` and save, then
+**Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**, so the URL stays the same.
 
 ## What the script writes
 - **Transactions**, columns A:J only (ID, Date, Type, Amount, Category, Account, To account, Note,

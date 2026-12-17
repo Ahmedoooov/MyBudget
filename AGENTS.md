@@ -2,7 +2,7 @@
 
 Read this whole file before changing anything. The owner is not a developer: explain
 each change in plain words, change as little as possible, and say exactly which steps
-he has to do by hand (usually: paste the script, save a new deployment version).
+he has to do by hand (usually: Extensions > Macros > Get newest script from GitHub, paste, save a new deployment version).
 
 ## What this is
 
@@ -119,19 +119,31 @@ repeat the key rules of this file.
 5. If the change broke something: in GitHub, open the repo > Commits, and ask an AI helper to revert
    that commit (or use AI Studio's Versions tab to go back, then push again).
 
-AI Studio cannot change the live sheet script. If a change needs `apps-script/Code.gs`, it can edit the
-copy here, but the owner (or a helper in his browser) must still paste it into the Apps Script editor
-and save a new version, as below. The Apps Script editor also has its own Gemini side panel.
+AI Studio cannot change the live sheet script. If a change needs `apps-script/Code.gs`, edit the copy
+here, push it, and tell the owner to update the live script as below (or ask a helper to do it for him).
+The Apps Script editor also has its own Gemini side panel.
 
 ## Changing the sheet script
 
-1. Open the sheet copy > Extensions > Apps Script. The live code is the project file `Code.gs`;
-   keep `apps-script/Code.gs` in this repo the same as the live code.
-2. Edit, then Save (Ctrl+S).
+The owner's way, after the change is on GitHub (`main`):
+
+1. In the sheet copy: Extensions > Macros > **Get newest script from GitHub**. It shows the newest
+   `apps-script/Code.gs` with a **Copy script** button and a button that opens the script editor.
+   It changes nothing by itself.
+2. In the editor: click `Code.gs`, Ctrl+A, Ctrl+V, Ctrl+S.
 3. Deploy > Manage deployments > pencil (Edit) > Version: **New version** > Deploy.
-   The address stays the same, so the phone needs nothing.
-4. If Google shows a permission screen, it is because the code now needs a new kind of access.
-   Only the owner can allow it. Avoid changes that need new access unless he asked for them.
+   Never "New deployment": that gives the app a new address and disconnects the phone.
+4. To undo: the same Manage deployments box > pencil > pick the previous version > Deploy.
+
+Notes:
+- The macro copies `Code.gs` only. If a change also needs `apps-script/appsscript.json` (rare: a new
+  macro menu item or a new Google service), that file must be pasted too (Project Settings >
+  "Show appsscript.json manifest file in editor"). Never change its `webapp` block.
+- If Google shows a permission screen after a change, the code needs a new kind of access. Only the
+  owner can allow it. Avoid changes that need new access unless he asked for them.
+- A one-click "update itself from GitHub" button is not possible: it needs the Apps Script API, which
+  Google won't enable on a sheet script's built-in Cloud project. Don't try again.
+- Keep `apps-script/Code.gs` in this repo the same as the live code.
 
 ## Testing without leaving traces
 
