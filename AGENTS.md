@@ -1,4 +1,4 @@
-# Maintenance guide for AI helpers (Gemini, Antigravity, Claude and others)
+# Maintenance guide for AI helpers (Google AI Studio, Gemini, Antigravity, Claude and others)
 
 Read this whole file before changing anything. The owner is not a developer: explain
 each change in plain words, change as little as possible, and say exactly which steps
@@ -62,6 +62,7 @@ Google Sheet copy (the only database)    Gemini API (model gemini-flash-lite-lat
 | `apps-script/Code.gs` | The sheet script (web app + macros) |
 | `apps-script/appsscript.json` | Script settings: time zone Africa/Casablanca, web app access, the two macros |
 | `docs/gemini.md` | Older notes on logging through Gemini in Sheets |
+| `package.json` | Only for Google AI Studio's live preview (a tiny static file server, no packages). GitHub Pages ignores it. Never add dependencies or a build step |
 
 ## How the app talks to the script
 
@@ -100,6 +101,27 @@ Google Sheet copy (the only database)    Gemini API (model gemini-flash-lite-lat
    and add any new file to the `SHELL` list there. Without this, phones keep the old version.
 3. GitHub Pages publishes in about a minute. On the phone, close the app and open it again
    (twice if needed) to get the new version.
+
+## Changing the app with Google AI Studio (the owner's usual way)
+
+The owner's Google AI Studio has an app called **MyBudget** (aistudio.google.com > Build > My apps),
+imported from this repo on 17/12/2026 and linked to it. Its Settings > Chat > Custom instructions
+repeat the key rules of this file.
+
+1. Open the MyBudget app in AI Studio. If anyone changed the code elsewhere (Claude, GitHub's website),
+   first open Settings (gear, top right) > GitHub and pull those changes in, so AI Studio works on the
+   latest code. If it shows a conflict, keep the GitHub version unless you know better.
+2. Ask for the change in plain words in the chat on the left. AI Studio edits the files and shows a preview.
+   The preview is never connected to the sheet, so it shows empty cards. That is expected.
+3. Check that `VERSION` in `sw.js` went up by one.
+4. Settings > GitHub > look at the list of changed files > **Push changes to GitHub**. This commits
+   to `main`, and the app on the phone updates about a minute later (close and reopen it).
+5. If the change broke something: in GitHub, open the repo > Commits, and ask an AI helper to revert
+   that commit (or use AI Studio's Versions tab to go back, then push again).
+
+AI Studio cannot change the live sheet script. If a change needs `apps-script/Code.gs`, it can edit the
+copy here, but the owner (or a helper in his browser) must still paste it into the Apps Script editor
+and save a new version, as below. The Apps Script editor also has its own Gemini side panel.
 
 ## Changing the sheet script
 
