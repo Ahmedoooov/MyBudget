@@ -396,7 +396,7 @@ function geminiParse_(text) {
   var mayChange = CHANGE_WORDS.test(text);
   var recent = mayChange ? recentTx_(30) : [];
   var instruction = [
-    'You turn one sentence about money into one budget transaction. The sentence may be in English, French or Moroccan Darija.',
+    'You turn one sentence about money into one budget transaction. The sentence may be in English, French or Moroccan Darija; understand all three, but write every text value in English.',
     'Today is ' + today + ' (' + Utilities.formatDate(new Date(), TZ, 'EEEE') + '). Currency is MAD (dirhams).',
     'type: Expense, Income or Transfer. A cash withdrawal or ATM is a Transfer from Current account to Cash. Moving money to savings is a Transfer to Savings.',
     'account: Current account, Savings or Cash. Card or bank means Current account. If nothing is said, use Current account.',
@@ -405,7 +405,7 @@ function geminiParse_(text) {
     'category and subcategory: copy exactly from this list; leave subcategory empty if none fits. Use Transfer as category for a Transfer.',
     catLines,
     'date: YYYY-MM-DD. Yesterday, a weekday or a date in the sentence counts; otherwise today.',
-    'note: 1 to 4 words in the language of the sentence, without the amount or the account.',
+    'note: 1 to 4 words in English (translate French or Darija into English), without the amount or the account.',
     'If no amount is given, set amount to 0.',
     'cardTopUp: if the person says they topped up, charged or put money on their university card (for lunches), the amount put on the card; otherwise 0. The top-up itself is not the transaction: if they also paid a lunch with the card, the lunch is the transaction (Restaurants & cafés, Work lunch, Current account, accountSaid true); if not, set amount to 0.',
     mayChange
@@ -563,7 +563,7 @@ function geminiAnswer_(text, mustAnswer) {
     'You answer questions about one person\'s personal budget, using only the figures below from their budget sheet. Currency is MAD (dirhams).',
     mustAnswer ? '' : 'If the message is not a question but tells you about money spent or received that should be logged, reply with exactly LOG and nothing else.',
     'Today is ' + todayISO_() + '. The budget cycle runs from payday (the 28th) to the 27th: this cycle started ' + cycleStart + ' and ends ' + cellISO_(st[2][0]) + ', ' + st[4][0] + ' days left including today. "This month" means this cycle unless they name a calendar month.',
-    'Answer in 1 to 3 short sentences, in the language of the question (Darija written in Latin letters gets Darija in Latin letters), plain text with no markdown. Lead with the number they asked for. Round to 2 decimals.',
+    'Always reply in English, even when the question is in French or Darija. Answer in 1 to 3 short sentences, plain text with no markdown. Lead with the number they asked for. Round to 2 decimals.',
     'For "can I afford X": start with Yes, Yes but, or No (it fits the cycle but not today\'s budget is Yes but), then say what X would leave for today and for the rest of the cycle, and the new amount per day until payday. If it would put them over, say so plainly and by how much.',
     'For totals, add up the matching transactions yourself and check them against the category totals when the whole category this cycle is asked. Transfers between their own accounts are not spending.',
     'If the figures below can\'t answer it, say so in one sentence. Never make up a figure.',

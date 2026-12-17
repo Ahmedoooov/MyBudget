@@ -323,7 +323,7 @@
   };
 
   /* ---------- Talk-to-log: say it, Gemini understands it, the sheet gets it ---------- */
-  const T = {pending: null, missing: [], busy: false, rec: null, liveBub: null, heard: ''};
+  const T = {pending: null, missing: [], busy: false, rec: null, listening: false, finish: '', done: '', part: '', quiet: 0, blocked: false};
   const chat = $('talk-chat');
   const bub = (who, text, cls) => {
     const b = document.createElement('div');
@@ -603,40 +603,76 @@
     logIt(text);
   };
 
-  const stopTalkMic = () => { if (T.rec) { try { T.rec.stop(); } catch (e) { /* ignore */ } } };
-  const startTalkMic = () => {
-    if (T.busy) return;
-    if (!SR) { $('talk-hint').textContent = 'Voice isn\'t available here. Type it, or use the keyboard\'s mic.'; $('talk-text').focus(); return; }
-    if (T.rec) { stopTalkMic(); return; }
+  /* The mic keeps listening until you tap it again (or tap Send), however long you pause.
+     Phones end each listening session after a short silence, so a new one starts at once
+     and the words add up in the text box. Nothing is sent until you tap. */
+  const HINT_LISTEN = 'Listening… take your time. Tap the mic when you\'re done.';
+  const setLive = (on) => {
+    $('talk-mic').classList.toggle('is-live', on);
+    $('talk-mic').setAttribute('aria-label', on ? 'Done, send it' : 'Tap to speak');
+    $('talk-cancel').hidden = !on;
+  };
+  const shownText = () => (T.done + ' ' + T.part).replace(/\s+/g, ' ').trim();
+  const finishTalk = () => {
+    const how = T.finish; T.finish = ''; T.listening = false;
+    setLive(false);
+    const text = $('talk-text').value.trim();
+    T.done = ''; T.part = '';
+    if (how === 'send' && text && !$('talk-sheet').hidden) { $('talk-text').value = ''; sendTalk(text); }
+    else if (how === 'cancel') { $('talk-text').value = ''; $('talk-hint').textContent = 'Tap the mic and say it.'; }
+    else if (text) $('talk-hint').textContent = 'Paused. Tap the arrow to send it, or the mic to keep talking.';
+    else $('talk-hint').textContent = 'Tap the mic and say it.';
+  };
+  const stopTalkMic = (how) => {
+    if (!T.listening) return;
+    T.finish = how || 'cancel'; T.listening = false;
+    if (T.rec) { try { T.rec.stop(); } catch (e) { T.rec = null; finishTalk(); } }
+    else finishTalk();
+  };
+  const listenOnce = () => {
     const r = new SR();
-    T.rec = r; T.heard = ''; T.liveBub = null;
+    T.rec = r; T.part = '';
     r.lang = localStorage.getItem('mb.voiceLang') || 'en-US';
     r.interimResults = true;
     r.maxAlternatives = 1;
-    $('talk-mic').classList.add('is-live');
-    $('talk-hint').textContent = 'Listening… tap the mic again when you\'re done.';
     r.onresult = (ev) => {
-      T.heard = Array.from(ev.results).map((x) => x[0].transcript).join(' ').trim();
-      if (!T.liveBub) T.liveBub = bub('me', T.heard, 'is-live');
-      else { T.liveBub.textContent = T.heard; chat.scrollTop = chat.scrollHeight; }
+      if (T.rec !== r) return;
+      T.part = Array.from(ev.results).map((x) => x[0].transcript).join(' ').trim();
+      if (T.part) T.quiet = 0;
+      $('talk-text').value = shownText();
     };
     r.onerror = (ev) => {
-      $('talk-hint').textContent = ev.error === 'not-allowed' ? 'Allow the microphone for this app, then tap the mic again.' : ev.error === 'no-speech' ? 'I didn\'t hear anything. Tap the mic and try again.' : 'I didn\'t catch that. Tap the mic and try again, or type it.';
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture') {
+        T.blocked = true;
+        $('talk-hint').textContent = 'Allow the microphone for this app, then tap the mic again.';
+      }
     };
     r.onend = () => {
+      if (T.rec !== r) return;
       T.rec = null;
-      $('talk-mic').classList.remove('is-live');
-      if (T.liveBub) T.liveBub.remove();
-      T.liveBub = null;
-      const text = T.heard; T.heard = '';
-      if (text && !$('talk-sheet').hidden) sendTalk(text);
-      else if (/Listening/.test($('talk-hint').textContent)) $('talk-hint').textContent = 'Tap the mic and say it.';
+      T.done = shownText(); T.part = '';
+      $('talk-text').value = T.done;
+      if (!T.listening) { finishTalk(); return; }
+      if (T.blocked || $('talk-sheet').hidden) { T.listening = false; finishTalk(); return; }
+      /* About half a minute of silence in a row: pause, keep the words, send nothing. */
+      if (++T.quiet > 4) { T.listening = false; finishTalk(); return; }
+      setTimeout(() => { if (T.listening && !T.rec) { try { listenOnce(); } catch (e) { T.listening = false; finishTalk(); } } }, 150);
     };
-    try { r.start(); } catch (e) { T.rec = null; $('talk-mic').classList.remove('is-live'); }
+    r.start();
+  };
+  const startTalkMic = () => {
+    if (T.busy) return;
+    if (!SR) { $('talk-hint').textContent = 'Voice isn\'t available here. Type it, or use the keyboard\'s mic.'; $('talk-text').focus(); return; }
+    if (T.listening) { stopTalkMic('send'); return; }
+    T.listening = true; T.finish = ''; T.blocked = false; T.quiet = 0;
+    T.done = $('talk-text').value.trim(); T.part = '';
+    setLive(true);
+    $('talk-hint').textContent = HINT_LISTEN;
+    try { listenOnce(); } catch (e) { T.rec = null; T.listening = false; finishTalk(); }
   };
   const closeTalk = () => {
-    stopTalkMic();
-    T.heard = '';
+    stopTalkMic('cancel');
+    $('talk-text').value = '';
     $('talk-sheet').hidden = true;
     document.body.style.overflow = '';
   };
@@ -657,7 +693,8 @@
   $('talk-mic').addEventListener('click', startTalkMic);
   $('talk-close').addEventListener('click', closeTalk);
   $('talk-sheet').addEventListener('click', (ev) => { if (ev.target === $('talk-sheet')) closeTalk(); });
-  $('talk-form').addEventListener('submit', (ev) => { ev.preventDefault(); const v = $('talk-text').value; $('talk-text').value = ''; stopTalkMic(); sendTalk(v); });
+  $('talk-form').addEventListener('submit', (ev) => { ev.preventDefault(); if (T.listening) { stopTalkMic('send'); return; } const v = $('talk-text').value; $('talk-text').value = ''; sendTalk(v); });
+  $('talk-cancel').addEventListener('click', () => stopTalkMic('cancel'));
   $('talk-form-open').addEventListener('click', () => { closeTalk(); openAdd(); });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('talk-sheet').hidden) closeTalk(); });
 
