@@ -97,8 +97,20 @@ function updateScriptFromGitHub() {
     if (r.getResponseCode() !== 200) throw new Error('GitHub answered ' + r.getResponseCode() + ' for ' + u);
     return r.getContentText();
   };
-  var commit = JSON.parse(gh('https://api.github.com/repos/' + REPO + '/commits/main'));
-  var sha = commit.sha, msg = String((commit.commit && commit.commit.message) || '').split('\n')[0];
+  // Newest commit on main. The commits feed isn't rate limited like GitHub's API,
+  // which often refuses Google's shared servers.
+  var sha = '', msg = '';
+  try {
+    var feed = gh('https://github.com/' + REPO + '/commits/main.atom');
+    var entry = feed.split('<entry>')[1] || '';
+    sha = ((/Commit\/([0-9a-f]{40})/.exec(entry)) || [])[1] || '';
+    msg = (((/<title>([\s\S]*?)<\/title>/.exec(entry)) || [])[1] || '').trim()
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  } catch (e) { console.log('Commits feed: ' + e.message); }
+  if (!sha) {
+    var commit = JSON.parse(gh('https://api.github.com/repos/' + REPO + '/commits/main'));
+    sha = commit.sha; msg = String((commit.commit && commit.commit.message) || '').split('\n')[0];
+  }
   var raw = 'https://raw.githubusercontent.com/' + REPO + '/' + sha + '/apps-script/';
   var code = gh(raw + 'Code.gs');
   var manifest = JSON.parse(gh(raw + 'appsscript.json'));
