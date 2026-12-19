@@ -702,6 +702,7 @@ function understand_(body) {
     '- question: they ask something about their money (how much, what\'s left, can I afford, did I pay).',
     '- edit or delete: they want to change or remove a transaction that is already saved (one in the list of recent transactions below), not the waiting entry. Put the matching ids in targetIds, best first, and for edit only what changes in change.',
     '- other: anything else. Put a short answer in reply.',
+    'Always fill in entry: for entry and save it is the full entry as it should be now; for the other actions, copy the waiting entry, or leave its fields empty when nothing is waiting.',
     'The entry:',
     '- type: Expense, Income or Transfer. A cash withdrawal is a Transfer from Current account to Cash. Moving money to savings is a Transfer to Savings.',
     '- items: one line for each different thing with its own price, with a short English name and the price as they said it. One thing, one line. Do not add prices up: the app does that.',
@@ -739,7 +740,7 @@ function understand_(body) {
         toAccount: {type: 'STRING', enum: accs},
         date: {type: 'STRING'},
         cardTopUp: {type: 'NUMBER'}
-      }},
+      }, required: ['type', 'items', 'name', 'category', 'subcategory', 'account', 'date']},
       question: {type: 'STRING'},
       reply: {type: 'STRING'},
       targetIds: {type: 'ARRAY', items: {type: 'INTEGER'}},
@@ -747,7 +748,8 @@ function understand_(body) {
         amount: {type: 'NUMBER'}, account: {type: 'STRING'}, category: {type: 'STRING'}, subcategory: {type: 'STRING'}, date: {type: 'STRING'}, name: {type: 'STRING'}
       }}
     },
-    required: ['action']
+    required: ['action', 'entry', 'question', 'reply'],
+    propertyOrdering: ['action', 'entry', 'question', 'reply', 'targetIds', 'change']
   };
   var j = geminiFetch_({
     systemInstruction: {parts: [{text: instruction}]},
