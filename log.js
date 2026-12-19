@@ -419,7 +419,7 @@
     acts(b, [
       ['Undo', () => undo(id, b)],
       ['Change', () => { closeTalk(); openEdit(Object.assign({}, tx, {id})); }],
-      ['Log another', () => { startTalkMic(); }]
+      ['Log another', () => { bub('app', 'What else did you spend or receive?'); $('talk-hint').textContent = 'Tap the mic and say it, or type it below.'; }]
     ]);
     tipBubble(Object.assign({}, tx, {id}), 'add', also);
     $('talk-hint').textContent = 'Tap the mic to log another one, or ask a question.';
@@ -986,15 +986,16 @@
     T.pending = null; T.missing = []; T.qa = []; T.chat = []; talkBusy(false);
     if (chatOn()) {
       bub('app', 'Hi! Tell me what you spent, ask anything about your money, or ask me to fix something.');
-      $('talk-hint').textContent = 'Talk normally. Tap the mic when you\'re done.';
+      $('talk-hint').textContent = 'Tap the mic and talk normally, or type below.';
     } else {
       bub('app', 'What did you spend or receive?');
-      $('talk-hint').textContent = 'Say it, for example "50 dirhams groceries cash". To fix one, say "remove the last one".';
+      $('talk-hint').textContent = 'Tap the mic and say it, or type it below. For example "50 dirhams groceries cash".';
     }
     $('talk-text').value = '';
     $('talk-sheet').hidden = false;
     document.body.style.overflow = 'hidden';
-    if (withMic !== false) startTalkMic();
+    /* Opens idle: type, or tap the mic to start listening. */
+    if (withMic === true) startTalkMic();
   };
 
   $('talk-mic').addEventListener('click', startTalkMic);
