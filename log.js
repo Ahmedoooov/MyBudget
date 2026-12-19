@@ -346,11 +346,14 @@
     chat.scrollTop = chat.scrollHeight;
   };
   const dayLabel = (iso) => iso === isoDay(0) ? 'today' : iso === isoDay(-1) ? 'yesterday' : iso;
+  /* The name (note) is shown when it says more than the category does. */
+  const noteShows = (tx) => { const n = norm(tx.note).trim(); return !!n && n !== norm(tx.category).trim() && n !== norm(tx.subcategory).trim(); };
   const describe = (tx) => {
     const when = dayLabel(tx.date || isoDay(0));
     if (tx.type === 'Transfer') return `${money(tx.amount)} MAD moved from ${tx.account} to ${tx.toAccount}, ${when}`;
     const cat = tx.category + (tx.subcategory ? ' › ' + tx.subcategory : '');
-    return `${tx.type === 'Income' ? 'Income' : 'Expense'} of ${money(tx.amount)} MAD, ${cat}, ${tx.account}, ${when}`;
+    const name = noteShows(tx) ? `${tx.note} (${cat})` : cat;
+    return `${tx.type === 'Income' ? 'Income' : 'Expense'} of ${money(tx.amount)} MAD, ${name}, ${tx.account}, ${when}`;
   };
   const leftLine = () => {
     const left = metric('today', 'metric', 'Left for today');
@@ -511,9 +514,48 @@
     const cat = tx.category ? tx.category + (tx.subcategory ? ' › ' + tx.subcategory : '') : '';
     const head = items.length ? 'Here\'s what I got:\n' + lines.join('\n') + '\n' : '';
     const heard = tx.heardTotal && Math.abs(tx.heardTotal - tx.amount) > 0.001 ? `\nBut the prices I heard add up to ${money(tx.heardTotal)} MAD.` : '';
-    return `${head}Total: ${money(tx.amount)} MAD${cat ? ', ' + cat : ''}, ${tx.account}.${heard}\nSave it?`;
+    const name = noteShows(tx) && !items.length ? `${tx.note}, ` : '';
+    const acc = tx.type === 'Transfer' ? `${tx.account} to ${tx.toAccount}` : tx.account;
+    return `${head}${items.length ? 'Total' : 'Amount'}: ${money(tx.amount)} MAD, ${name}${cat || ''}${cat ? ', ' : ''}${acc}.${heard}\nSave it, or tell me what to change (the name, the amount or the account).`;
   };
-  const cancelTalk = () => { T.pending = null; T.missing = []; T.also = []; bub('app', 'Nothing saved.'); $('talk-hint').textContent = 'Tap the mic and say it.'; };
+  /* Same check as the sheet script: every number said with dirhams, or what speech typing makes of it. */
+  const heardAmounts = (text) => {
+    const out = [], rx = /(\d+(?:[.,]\d{1,2})?)\s*(?:dirhams?|dirham|derhams?|dear\s*hams?|dhs?|mad|grams?|gs?)(?![a-z])/gi;
+    let m;
+    while ((m = rx.exec(String(text || ''))) !== null) { const n = Number(m[1].replace(',', '.')); if (n > 0) out.push(n); }
+    return out;
+  };
+  /* Money from a card or account the app doesn't track. */
+  const OTHER_CARD_RX = /\b(another|other|different|second|separate)\s+(card|account|bank)\b|\b(not|isn'?t|aren'?t)\s+(in|on)\s+(the|this|my)\s+app\b|\bdon'?t\s+have\s+(it\s+)?(on|in)\b|\bautre\s+(carte|compte)\b/i;
+  const ASK_OTHER = 'The app only tracks your Current account, Cash and Savings, not other cards. Which one should this come out of?';
+  /* Tidy what the script sent back before showing it. */
+  const tidyPending = (tx, missing, text) => {
+    const items = Array.isArray(tx.items) ? tx.items : [];
+    /* "5 dirhams… so 5, 5, 5 dirhams": the same price said again is one price, not three. */
+    if (items.length < 2 && tx.heardTotal && tx.amount > 0) {
+      const heard = heardAmounts(text);
+      if (heard.length && heard.every((n) => Math.abs(n - tx.amount) < 0.001)) delete tx.heardTotal;
+    }
+    /* Paid from a card the app doesn't track: never guess the account. */
+    if (tx.type === 'Expense' && OTHER_CARD_RX.test(text)) {
+      tx.accountSaid = false; T.otherCard = true;
+      if (missing.indexOf('account') < 0) missing.splice(missing[0] === 'amount' ? 1 : 0, 0, 'account');
+    }
+    return missing;
+  };
+  /* "Name it Spotify", "call it…", "should be named…": the name goes in the note. */
+  const NAME_RX = /\b(?:name|call|label|title)\s+it\s+(?:as\s+)?["“']?([^,.;!?"”]+)|\b(?:named|called)\s+["“']?([^,.;!?"”]+)/i;
+  const nameFrom = (text) => {
+    const m = NAME_RX.exec(String(text || ''));
+    if (!m) return '';
+    let n = (m[1] || m[2] || '').replace(/\s+(not|instead|please|rather|and not)\b.*$/i, '').trim().split(/\s+/).slice(0, 5).join(' ');
+    return n ? n.charAt(0).toUpperCase() + n.slice(1) : '';
+  };
+  /* A short no or an explicit cancel drops the entry; a longer "no, it's…" is a correction. */
+  const isCancel = (t) => /\b(cancel|don'?t save|do not save|forget it|never ?mind|annule|laisse tomber)\b/.test(t) ||
+    (/^(no|nope|non|la|stop)\b/.test(t) && t.split(/\s+/).filter(Boolean).length <= 3);
+  const isYes = (t) => /^(yes|yeah|yep|ok|okay|save|save it|sure|correct|right|oui|iyeh|ah|wakha|good|fine|perfect)\b/.test(t) && t.split(/\s+/).filter(Boolean).length <= 4;
+  const cancelTalk = () => { T.pending = null; T.missing = []; T.also = []; T.otherCard = false; T.accChosen = false; bub('app', 'Nothing saved.'); $('talk-hint').textContent = 'Tap the mic and say it.'; };
   const askNext = () => {
     const field = T.missing[0];
     if (field === 'confirm') {
@@ -528,7 +570,7 @@
       $('talk-hint').textContent = 'Tap Save it, or say the right total.';
       return;
     }
-    const b = bub('app', ASK[field]);
+    const b = bub('app', field === 'account' && T.otherCard ? ASK_OTHER : ASK[field]);
     if (field === 'account') acts(b, ACCS.map((a) => [a, () => answer(a)]));
     if (field === 'category') {
       const want = T.pending.type === 'Income' ? 'Income' : 'Expense';
@@ -540,9 +582,20 @@
     const field = T.missing[0];
     if (!field || !T.pending) return;
     bub('me', text);
-    const t = norm(text);
+    const t = norm(text).trim();
     const tx = T.pending;
     let ok = false;
+    /* A new name for the entry, at any step: change it and show the entry again. */
+    const newName = nameFrom(text);
+    if (newName) {
+      tx.note = newName;
+      bub('app', `Got it, I'll name it ${newName}.`);
+      if (T.missing.indexOf('confirm') < 0) T.missing.push('confirm');
+      askNext();
+      return;
+    }
+    if (field === 'confirm' && isCancel(t)) { cancelTalk(); return; }
+    if (field === 'account' && OTHER_CARD_RX.test(text) && !/\b(cash|savings?|current)\b/.test(t)) { T.otherCard = true; askNext(); return; }
     if (field === 'account') {
       const a = ACCS.find((x) => norm(x) === t) ||
         (/\b(cash|especes|liquide|espece|kash)\b/.test(t) ? 'Cash' : /\b(savings?|epargne)\b/.test(t) ? 'Savings' : /\b(current|card|carte|bank|banque|compte|account)\b/.test(t) ? 'Current account' : '');
@@ -551,10 +604,8 @@
       const p = parse(text);
       if (p.amount > 0) { tx.amount = p.amount; ok = true; }
     } else if (field === 'confirm') {
-      if (/\b(no|cancel|stop|annule|la|non)\b/.test(t)) { cancelTalk(); return; }
-      const p = parse(text);
-      if (p.amount > 0) { tx.amount = p.amount; delete tx.items; delete tx.heardTotal; ok = true; }
-      else if (/\b(yes|yeah|yep|ok|okay|save|sure|correct|right|oui|iyeh|ah|wakha)\b/.test(t)) ok = true;
+      if (isYes(t)) ok = true;
+      else if (/^\d+(?:[.,]\d{1,2})?(\s*(dirhams?|dh|mad|grams?))?$/.test(t)) { const p = parse(text); tx.amount = p.amount; delete tx.items; delete tx.heardTotal; ok = true; }
     } else if (field === 'category') {
       const want = tx.type === 'Income' ? 'Income' : 'Expense';
       const cats = catList().filter((c) => c.type === want);
@@ -563,10 +614,47 @@
       if (exact) { tx.category = exact.category; tx.subcategory = ''; ok = true; }
       else if (p.category && cats.some((c) => c.category === p.category)) { tx.category = p.category; tx.subcategory = p.subcategory || ''; ok = true; }
     }
+    if (!ok && t.split(/\s+/).filter(Boolean).length >= 2) { correctTalk(text); return; }
     if (!ok) { askNext(); return; }
+    if (field === 'account') T.accChosen = true;
     T.missing.shift();
     if (T.missing.length) askNext();
     else saveTalk();
+  };
+  /* Anything else said while an entry waits is a correction: Gemini reads the first message and the correction together,
+     nothing is written, and the entry is shown again with Save it. */
+  const correctTalk = async (text) => {
+    const old = T.pending;
+    const w = bub('app', 'Changing it…', 'is-wait');
+    talkBusy(true);
+    try {
+      const combined = `${T.text || ''}\nCorrection from me, this wins over the sentence above: ${text}`;
+      const r = await MB.api.write('parse', {text: combined});
+      w.remove();
+      const n = (r && r.tx) || {};
+      if (r && r.intent === 'question') { bub('app', 'I kept the entry as it was. Tell me what to change, or tap a button.'); askNext(); return; }
+      const next = Object.assign({}, old);
+      ['type', 'category', 'subcategory', 'date', 'note', 'toAccount'].forEach((k) => { if (n[k]) next[k] = n[k]; });
+      if (n.amount > 0) next.amount = n.amount;
+      if (Array.isArray(n.items) && n.items.length >= 2) next.items = n.items; else delete next.items;
+      /* The prices check only holds for the first message: a correction that names a figure, or changes it, replaces it. */
+      if (old.heardTotal && !heardAmounts(text).length && next.amount === old.amount) next.heardTotal = old.heardTotal; else delete next.heardTotal;
+      if (n.accountSaid && !T.accChosen && !(T.otherCard && !/\b(cash|savings?|current|compte courant)\b/i.test(text))) { next.account = n.account; next.accountSaid = true; }
+      let missing = [];
+      if (!(next.amount > 0)) missing.push('amount');
+      if (next.type !== 'Transfer' && !next.category) missing.push('category');
+      if (next.type === 'Expense' && !next.accountSaid && !T.accChosen) missing.push('account');
+      missing.push('confirm');
+      missing = tidyPending(next, missing, T.text || '');
+      if (missing.indexOf('confirm') < 0) missing.push('confirm');
+      if (T.accChosen) missing = missing.filter((m) => m !== 'account');
+      T.pending = next; T.missing = missing;
+      askNext();
+    } catch (e) {
+      w.className = 'mb-bub is-app is-bad';
+      w.textContent = `I couldn't change it (${String(e && e.message || 'no answer')}). The entry is still waiting.`;
+      askNext();
+    } finally { talkBusy(false); }
   };
   const saveTalk = async () => {
     const tx = Object.assign({}, T.pending);
@@ -596,7 +684,20 @@
       const change = CHANGE_RX.test(text) && !/\b(meant|mean|only|not on)\b/i.test(text);
       const isQ = !change && (QUESTION_RX.test(text) || !hasAmount(text));
       let r;
-      try { r = await MB.api.write(isQ ? 'ask' : 'log', isQ ? {text, history: T.qa.slice(-3)} : {text, canConfirm: 1}); }
+      /* Paid from a card the app doesn't track: read it without writing, so nothing is saved to the wrong account. */
+      const other = !isQ && !change && OTHER_CARD_RX.test(text);
+      try {
+        r = await MB.api.write(isQ ? 'ask' : other ? 'parse' : 'log', isQ ? {text, history: T.qa.slice(-3)} : other ? {text} : {text, canConfirm: 1});
+        if (other && r && r.intent !== 'question') {
+          const tx = r.tx || {};
+          const missing = [];
+          if (!(tx.amount > 0)) missing.push('amount');
+          if (tx.type !== 'Transfer' && !tx.category) missing.push('category');
+          if (tx.type !== 'Transfer') missing.push('account');
+          missing.push('confirm');
+          r = {saved: false, tx, missing, also: []};
+        }
+      }
       catch (e) {
         if (isQ && String(e && e.message) === 'unknown_action') {
           w.className = 'mb-bub is-app is-bad';
@@ -621,7 +722,8 @@
       if (r.intent === 'edit' || r.intent === 'delete') { handleChange(r); return; }
       T.pending = r.tx || {};
       T.also = r.also || [];
-      T.missing = (r.missing || []).slice();
+      T.text = text; T.otherCard = false; T.accChosen = false;
+      T.missing = tidyPending(T.pending, (r.missing || []).slice(), text);
       if (!T.missing.length) { saveTalk(); return; }
       askNext();
     } catch (e) {
@@ -688,7 +790,9 @@
     if (!text || T.busy) return;
     if (chatOn()) { bub('me', text); chatIt(text); return; }
     if (T.pending && T.missing.length) {
-      /* A question, or no figure when the amount is what's missing: drop the half-finished log and answer it instead. */
+      /* A question, or no figure when the amount is what's missing: drop the half-finished log and answer it instead.
+         A new name ("can you name it Spotify?") is never a question. */
+      if (nameFrom(text)) { answer(text); return; }
       if (QUESTION_RX.test(text) || (T.missing[0] === 'amount' && !hasAmount(text))) { T.pending = null; T.missing = []; }
       else { answer(text); return; }
     }
