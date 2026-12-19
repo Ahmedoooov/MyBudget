@@ -148,8 +148,8 @@ Notes:
 ## Testing without leaving traces
 
 - Script: add a temporary function in the editor that calls read-only code
-  (for example `Logger.log(JSON.stringify(geminiParse_('45 coffee cash')))` or `readAll_()`),
-  run it, read the Execution log, then delete the function and save. `geminiParse_` writes nothing.
+  (for example `Logger.log(JSON.stringify(understand_({text: '45 coffee cash'})))` or `readAll_()`),
+  run it, read the Execution log, then delete the function and save. `understand_` and `geminiParse_` write nothing.
 - App: log a 1 MAD expense with the note `TEST`, check it appears in `Transactions`,
   then tap Undo (or remove it), and check the last ID in `Transactions` is back to what it was.
 - `testChat()` and `testQuestions()` can be run from the editor; `testChat` removes the rows it adds.
@@ -169,8 +169,18 @@ Notes:
 
 ## Gemini calls
 - Every call goes through `geminiFetch_` in Code.gs: it retries 429/500/503/504 with short waits, then tries the backup models in `GEMINI_BACKUPS`. Don't call the Gemini URL anywhere else.
-- Actions that ask Gemini (`ask`, `chat`, `parse`, `log`, `hear`) run once per `requestId` through `once_`: the phone resends a request when an answer gets lost, and the repeat must get the first answer, never save twice.
+- Actions that ask Gemini (`ask`, `chat`, `parse`, `log`, `hear`, `understand`) run once per `requestId` through `once_`: the phone resends a request when an answer gets lost, and the repeat must get the first answer, never save twice.
 
-## Prices in one message
+## Log or ask: Gemini does the understanding
+- The owner's rule: let the AI understand what he means. Don't add word rules (regexes for yes/no, names,
+  stutters, repeated prices, accounts) to the app or the script to guess his meaning.
+- Each message goes to the `understand` action with the words as said, the last turns of the conversation
+  and the entry waiting for his OK. Gemini answers with an action (entry, save, cancel, question, edit,
+  delete, other) and the whole entry as it should be now. `checkEntry_` only checks it: real category and
+  subcategory, one of the three accounts (Unknown means ask), a date that isn't ahead; it adds the prices up.
+- Nothing is saved until he taps Save it or says yes; the app then writes with `add`. Buttons are taps, not words.
+- The older `log` path below is kept only for an older live script (the app falls back on `unknown_action`).
+
+## Prices in one message (older log path)
 - geminiParse_ returns items; the script adds them up itself and also counts every number said with dirhams (or DH, MAD, grams, g). With `canConfirm`, a list of prices goes back as `missing: ['confirm']` and the app shows each item and the total before saving.
 - The app checks for a new version each time it comes back on screen and reloads once the talk and form sheets are closed.

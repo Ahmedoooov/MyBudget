@@ -323,7 +323,7 @@
   };
 
   /* ---------- Talk-to-log: say it, Gemini understands it, the sheet gets it ---------- */
-  const T = {pending: null, missing: [], qa: [], chat: [], busy: false, rec: null, listening: false, finish: '', done: '', part: '', quiet: 0, blocked: false};
+  const T = {pending: null, missing: [], qa: [], chat: [], hist: [], legacy: false, busy: false, rec: null, listening: false, finish: '', done: '', part: '', quiet: 0, blocked: false};
   const chat = $('talk-chat');
   const bub = (who, text, cls) => {
     const b = document.createElement('div');
@@ -555,7 +555,7 @@
   const isCancel = (t) => /\b(cancel|don'?t save|do not save|forget it|never ?mind|annule|laisse tomber)\b/.test(t) ||
     (/^(no|nope|non|la|stop)\b/.test(t) && t.split(/\s+/).filter(Boolean).length <= 3);
   const isYes = (t) => /^(yes|yeah|yep|ok|okay|save|save it|sure|correct|right|oui|iyeh|ah|wakha|good|fine|perfect)\b/.test(t) && t.split(/\s+/).filter(Boolean).length <= 4;
-  const cancelTalk = () => { T.pending = null; T.missing = []; T.also = []; T.otherCard = false; T.accChosen = false; bub('app', 'Nothing saved.'); $('talk-hint').textContent = 'Tap the mic and say it.'; };
+  const cancelTalk = () => { if (T.cardEl) { const a = T.cardEl.querySelector('.mb-bub-acts'); if (a) a.remove(); T.cardEl = null; } T.pending = null; T.missing = []; T.also = []; T.otherCard = false; T.accChosen = false; bub('app', 'Nothing saved.'); $('talk-hint').textContent = 'Tap the mic and say it.'; };
   const askNext = () => {
     const field = T.missing[0];
     if (field === 'confirm') {
@@ -658,15 +658,17 @@
   };
   const saveTalk = async () => {
     const tx = Object.assign({}, T.pending);
-    delete tx.accountSaid; delete tx.items; delete tx.heardTotal;
+    delete tx.accountSaid; delete tx.items; delete tx.heardTotal; delete tx.cardTopUp;
     const also = (T.also || []).map((a) => { const c = Object.assign({}, a); delete c.accountSaid; return c; });
-    T.pending = null; T.also = [];
+    T.pending = null; T.also = []; T.missing = [];
+    if (T.cardEl) { const a = T.cardEl.querySelector('.mb-bub-acts'); if (a) a.remove(); T.cardEl = null; }
     const w = bub('app', 'Saving to your sheet…', 'is-wait');
     talkBusy(true);
     try {
       const r = await MB.api.write('add', {tx, also});
       w.remove();
       doneBubble(tx, r.id, r.also);
+      hist('app', `Saved #${r.id}: ${describe(tx)}. Nothing is waiting now.`);
     } catch (e) {
       w.className = 'mb-bub is-app is-bad'; w.textContent = e.message;
     } finally { talkBusy(false); }
@@ -785,10 +787,101 @@
     } finally { talkBusy(false); }
   };
 
+  /* ---------- Understand (newer sheet script): Gemini reads every message, the app only shows what comes back ----------
+     The app sends the words as said, the last few turns and the entry waiting for an OK. Gemini decides what was meant;
+     the script checks it. The app has no word rules here: buttons are taps, and anything said goes to Gemini. */
+  const hist = (role, text) => { T.hist.push({role, text: String(text || '').slice(0, 500)}); T.hist = T.hist.slice(-12); };
+  const pendingOut = (tx) => {
+    const o = {};
+    ['type', 'amount', 'items', 'note', 'category', 'subcategory', 'account', 'toAccount', 'date', 'cardTopUp'].forEach((k) => { if (tx[k] !== undefined && tx[k] !== '') o[k] = tx[k]; });
+    return o;
+  };
+  const ASK2 = {amount: 'How much was it?', account: 'Which account did it come from: Current account, Cash or Savings?', category: 'Which category is it?', toAccount: 'Which account did the money go to?'};
+  const showEntry = () => {
+    const text = listText(T.pending);
+    /* Only the newest card can save: an older one loses its buttons. */
+    if (T.cardEl) { const old = T.cardEl.querySelector('.mb-bub-acts'); if (old) old.remove(); }
+    const c = bub('app', text, 'is-list');
+    T.cardEl = c;
+    hist('app', text.split('\n').filter((l) => !/^Save it/.test(l)).join(' ') + ' (waiting for their OK)');
+    acts(c, [
+      ['Save it', () => { if (!T.pending || T.missing.length || T.cardEl !== c) return; c.querySelector('.mb-bub-acts').remove(); bub('me', 'Save it'); hist('user', 'Save it'); saveTalk(); }],
+      ['Cancel', () => { if (!T.pending || T.cardEl !== c) return; c.querySelector('.mb-bub-acts').remove(); bub('me', 'Cancel'); hist('user', 'Cancel'); cancelTalk(); }]
+    ]);
+    $('talk-hint').textContent = 'Tap Save it, or tap the mic and say what to change.';
+  };
+  /* Something is still missing: Gemini's own question, with buttons where a tap can answer it. */
+  const askFor = (question) => {
+    const field = T.missing[0];
+    const text = question || ASK2[field] || 'What should I change?';
+    const b = bub('app', text);
+    hist('app', text);
+    const pick = (label, set) => [label, () => {
+      if (!T.pending || T.missing[0] !== field) return;
+      b.querySelector('.mb-bub-acts').remove();
+      bub('me', label); hist('user', label);
+      set(); T.missing.shift();
+      if (T.missing.length) askFor(''); else showEntry();
+    }];
+    if (field === 'account') acts(b, ACCS.map((a) => pick(a, () => { T.pending.account = a; })));
+    if (field === 'toAccount') acts(b, ACCS.filter((a) => a !== T.pending.account).map((a) => pick(a, () => { T.pending.toAccount = a; })));
+    if (field === 'category') {
+      const want = T.pending.type === 'Income' ? 'Income' : 'Expense';
+      acts(b, catList().filter((c) => c.type === want).map((c) => pick(c.category, () => { T.pending.category = c.category; T.pending.subcategory = ''; })));
+    }
+    $('talk-hint').textContent = field === 'amount' ? 'Tap the mic and say it, or type it.' : 'Tap an answer, or tap the mic and say it.';
+  };
+  const understandIt = async (text) => {
+    const w = bub('app', 'Working on it…', 'is-wait');
+    talkBusy(true);
+    const history = T.hist.slice(-10);
+    hist('user', text);
+    let legacy = false;
+    try {
+      const r = await MB.api.write('understand', {text, history, pending: T.pending ? pendingOut(T.pending) : null, qa: T.qa.slice(-3)});
+      w.remove();
+      const a = r.action;
+      if (a === 'question') {
+        const ans = r.answer || 'I couldn\'t find an answer to that.';
+        bub('app', ans); hist('app', ans);
+        if (r.answer) { T.qa.push({q: text, a: r.answer}); T.qa = T.qa.slice(-3); }
+        $('talk-hint').textContent = T.pending ? 'Your entry is still waiting above. Tap Save it, or keep talking.' : 'Ask another question, or tap the mic to log something.';
+        return;
+      }
+      if (a === 'entry' || a === 'save') {
+        T.pending = r.tx || {};
+        T.also = r.also || [];
+        T.missing = (r.missing || []).slice();
+        if (T.missing.length) { askFor(r.question); return; }
+        if (a === 'save') { saveTalk(); return; }
+        showEntry();
+        return;
+      }
+      if (a === 'cancel') { cancelTalk(); hist('app', 'Nothing saved.'); return; }
+      if (a === 'edit' || a === 'delete') { handleChange(r); hist('app', `(Showed a ${a === 'delete' ? 'remove' : 'change'} button for #${(r.candidates && r.candidates[0] && r.candidates[0].id) || '?'})`); return; }
+      const rep = r.reply || 'Tell me what you spent, or ask me a question.';
+      bub('app', rep); hist('app', rep);
+      $('talk-hint').textContent = T.pending ? 'Your entry is still waiting above. Tap Save it, or keep talking.' : 'Tap the mic and say it.';
+    } catch (e) {
+      const m = String(e && e.message || '');
+      if (m === 'unknown_action') { w.remove(); T.hist.pop(); legacy = true; return; }
+      w.className = 'mb-bub is-app is-bad';
+      w.textContent = m === 'gemini_off' ? 'Gemini isn\'t set up in the sheet yet, so use the form for now.' : m;
+      fallback(w, text);
+      MB.api.refresh();
+    } finally {
+      talkBusy(false);
+      /* An older sheet script doesn't know this step yet: use the older way for the rest of this session. */
+      if (legacy) { T.legacy = true; logIt(text); }
+    }
+  };
+
   const sendTalk = (text) => {
     text = String(text || '').trim();
     if (!text || T.busy) return;
     if (chatOn()) { bub('me', text); chatIt(text); return; }
+    if (!T.legacy) { bub('me', text); understandIt(text); return; }
+    /* Older sheet script only, below. */
     if (T.pending && T.missing.length) {
       /* A question, or no figure when the amount is what's missing: drop the half-finished log and answer it instead.
          A new name ("can you name it Spotify?") is never a question. */
@@ -983,7 +1076,7 @@
     const r = MB.api.raw();
     if (r && !geminiOn()) { openAdd(); return; }
     chat.replaceChildren();
-    T.pending = null; T.missing = []; T.qa = []; T.chat = []; talkBusy(false);
+    T.pending = null; T.missing = []; T.qa = []; T.chat = []; T.hist = []; talkBusy(false);
     if (chatOn()) {
       bub('app', 'Hi! Tell me what you spent, ask anything about your money, or ask me to fix something.');
       $('talk-hint').textContent = 'Tap the mic and talk normally, or type below.';
